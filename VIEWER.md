@@ -1,0 +1,53 @@
+# Remote Screen · Viewer
+
+Open Remote Screen on both computers. Choose **Host** on the primary computer and **Viewer** on the extra one. Both roles are included in the same executable. See the [host setup](README.md#host-setup) to prepare a computer for hosting. The host controls the desktop, mouse and keyboard. Use one viewer per extra screen on a trusted local network. Audio and remote input are unsupported.
+
+## Install
+
+Open the host’s viewer address in a browser and select **Download desktop app**. Click the OS name for other systems. Extract the full ZIP and keep the accompanying files together. Viewer mode does not need a virtual display driver or screen recording permission.
+
+- **macOS 13+, Apple silicon or Intel** — Open **Remote Screen.app**. Allow local network access when prompted. The bundle includes the viewer and uses system VideoToolbox and Metal. The local build is ad hoc signed and has no Apple notarization.
+- **Windows x64** — Install the complete [GStreamer MSVC x86-64 runtime](https://gstreamer.freedesktop.org/download/) version 1.22 or newer. Add its `bin` folder to PATH or set `GSTREAMER_1_0_ROOT_MSVC_X86_64` to the installation directory. Place the 64-bit `SDL2.dll` from the [SDL2 Windows runtime](https://github.com/libsdl-org/SDL/releases?q=SDL2) beside `remote-screen-windows-x64.exe`. Start the executable and choose **Viewer**. Use a fresh terminal to see startup errors.
+- **Linux x64** — Install SDL2 and GStreamer 1.22 or newer with the H.264 parser and decoder plugins. On Debian or Ubuntu, run the commands below as a regular desktop user. X11 and Wayland use the same viewer binary.
+
+```sh
+sudo apt install libsdl2-2.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+chmod +x remote-screen-linux-x64
+./remote-screen-linux-x64
+```
+
+The Windows and Linux builds use a shared GStreamer decoder and SDL2 renderer. They attempt hardware decoding before software fallback. Each decoded frame passes through system memory for texture upload. The Linux build has passed a Debian software decoding test with a virtual display. Physical Linux desktops and the Windows build still need verification.
+
+## Pair
+
+1. Copy the **Viewer address** from the host dashboard. Paste it with Cmd+V or Ctrl+V in the app. A link containing a pairing code fills both fields. Otherwise enter the eight digits manually. A bare IPv4 address uses port 8484. Use the host's LAN address, since 127.0.0.1 refers to the viewing computer.
+2. Check the resolution. The viewer selects a supported size based on the monitor at launch. Use the arrows to change it. On a Mac host, choose **Larger Mac text and controls (2×)** at 2560 × 1440 or 2560 × 1600 for a larger workspace scale. A Windows host uses the resolution provisioned in its display settings.
+3. Click **Connect display**. For the host's generated certificate, compare **all** SHA-256 digits with **Verify the host certificate** on the host dashboard. Click **Fingerprint matches** only if identical. Approval lasts for this connection. The host generates a fresh certificate at restart. A system-trusted certificate matching the host needs no manual approval. The viewer requires HTTPS.
+4. Arrange the new screen in the host's display settings. Move a window onto it using the host mouse. Close the viewer or click **Disconnect** to release its slot. Use **Switch role** on the pairing screen to return to the role picker. After sleep or interruption, pair again.
+
+## Viewing controls
+
+Move the viewing computer's mouse to reveal controls. The host pointer appears separately.
+
+| Key | Action |
+| --- | --- |
+| F | Toggle full screen. For sharp text, match the stream to the viewing display's physical resolution. |
+| N | Toggle aspect fit and 1:1 pixels. A larger source is cropped in 1:1 mode. |
+| M | Cycle Auto, Desktop and Smooth video. The viewer remembers this preference locally. |
+| D | Toggle diagnostics. |
+| Esc | Disconnect or cancel pairing. |
+
+Use **Smooth video** for sustained playback on uneven Wi-Fi. It targets 75 ms of buffering. **Desktop** targets 30 ms for quicker interaction. **Auto** switches based on sustained motion. Stable 256-pixel tiles sharpen independently as lossless updates arrive. A still desktop can show zero fps.
+
+Diagnostics show submissions to the renderer, H.264 bitrate, queue depth, decoder, decode time, loss and tile coverage. Receive-to-submit measures time from the last packet of a frame until the viewer selects it for rendering. On macOS, receive-to-display uses Metal’s presentation timestamp and includes the wait for display. These figures exclude capture, encoding and network transit. A dash means a sample is unavailable.
+
+## Troubleshooting
+
+- If pairing works but no image appears, check that the host accepts TCP 8484 and UDP 8485–8500 from the local network. Check Wi-Fi client isolation. Test with a host started using `-test-pattern` to separate capture issues from connection issues.
+- If hardware decoding fails, launch the viewer with `viewer -software`. On Windows and Linux check for the GStreamer `h264parse` and `avdec_h264` plugins. If the viewer falls behind, try 1920 × 1080 or a wired connection.
+- To start with diagnostics and full screen, pass `viewer -stats -fullscreen`. On macOS the executable is `Remote Screen.app/Contents/MacOS/remote-screen`. Use `viewer -help` for all viewer flags.
+- For a receiver-only test, run the following with the real host address and verified fingerprint. Enter the eight digits on standard input. When running this interactively the terminal may echo the code. Keep the code out of command arguments. The report skips a three-second warmup and measures frame selection without drawing a window.
+
+```sh
+./remote-screen-linux-x64 viewer -headless -host 192.168.1.20:8484 -fingerprint VERIFIED_SHA256 -size 1920x1080 -playback video -duration 65s
+```

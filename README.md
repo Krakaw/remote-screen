@@ -71,12 +71,14 @@ The host tries NVIDIA NVENC, VA-API and then the x264 software encoder. Check `g
 Use Go 1.25 or newer. On macOS install the Xcode command line tools and enable cgo. The web client is embedded in the executable. Windows and Linux load GStreamer libraries at runtime. No Node.js runtime is needed.
 
 ```sh
-go build .
+make local
 go test ./...
 go vet ./...
 ```
 
-Use `go test -race ./...` where supported. Run `./remote-screen` on macOS or Linux and `.\remote-screen.exe` on Windows. For a local-only smoke test, add `-listen 127.0.0.1:8484 -test-pattern`.
+Use `go test -race ./...` where supported. Run `./dist/remote-screen` on macOS or Linux and `.\dist\remote-screen.exe` on Windows. For a local-only smoke test, add `-listen 127.0.0.1:8484 -test-pattern`.
+
+`make` defaults to `make local`, which builds the local binary in `dist/`. On macOS with the Xcode command-line tools and librsvg installed, run `make dist` to build the universal macOS app, Windows x64 and Linux x64 binaries, and their ZIP packages in `dist/`. Run `make all` to build both the local binary and the distribution packages.
 
 The automated tests cover pairing boundaries, actual WebRTC transport, independent cursor messages, still image replacement and cancellation, keyframe requests, bitrate backoff and recovery, slot reuse, and shutdown. On Windows and Linux set `TEST_GST=1` to include a GStreamer encoding smoke test. On macOS with GStreamer.framework installed, run `TEST_GST=1 go test -tags gsttest ./...` to also exercise that pipeline.
 
