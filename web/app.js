@@ -93,6 +93,10 @@ function dashboard(info) {
       const response = await fetch("/control", {
         method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({Action, ID})
       });
+      if (Action === "rotate") {
+        $("#rotationError").hidden = response.status !== 500;
+        if (response.status === 500) return;
+      }
       if (!response.ok) throw new Error();
       await refresh();
     } catch { offline(); }

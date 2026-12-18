@@ -184,8 +184,14 @@ func startHost(opts hostOptions) (*runningHost, error) {
 		}
 		cfg.URLs = append(cfg.URLs, fmt.Sprintf("%s://%s:%d", scheme, ip, endpoint.Port))
 	}
+	serverHost := newHost(cfg, source)
+	if err := serverHost.loadPairingCode(opts); err != nil {
+		local.Close()
+		public.Close()
+		return nil, fmt.Errorf("cannot initialize the host pairing code: %w", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &runningHost{cancel: cancel, host: newHost(cfg, source), dashboardURL: "http://" + local.Addr().String() + "/", issues: make(chan error, 2)}
+	h := &runningHost{cancel: cancel, host: serverHost, dashboardURL: "http://" + local.Addr().String() + "/", issues: make(chan error, 2)}
 	for listener, handler := range map[net.Listener]http.Handler{local: h.dashboard(local.Addr().String()), public: h.viewer()} {
 		server := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 		h.servers = append(h.servers, server)
@@ -307,7 +313,11 @@ func (h *host) dashboard(addr string) http.Handler {
 		defer h.mu.Unlock()
 		switch action.Action {
 		case "rotate":
-			h.rotate()
+			if err := h.rotate(); err != nil {
+				log.Printf("Cannot save new pairing code: %v", err)
+				http.Error(w, "Could not save a new pairing code. The previous code is still active.", http.StatusInternalServerError)
+				return
+			}
 		case "disconnect":
 			if s := h.sessions[action.ID]; s != nil {
 				s.stop()

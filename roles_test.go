@@ -14,6 +14,7 @@ import (
 )
 
 func TestRoleChangeReleasesHost(t *testing.T) {
+	isolateConfig(t)
 	h, err := startHost(hostOptions{addr: "127.0.0.1:0", demo: true})
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +68,9 @@ func TestRoleChangeReleasesHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer next.Stop()
+	if next.Info().Code != info.Code {
+		t.Fatal("role change lost the pairing code")
+	}
 	if next.Info().Fingerprint == info.Fingerprint {
 		t.Fatal("reused session certificate")
 	}

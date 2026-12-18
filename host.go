@@ -2,12 +2,9 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
 	"errors"
-	"fmt"
 	"log"
-	"math/big"
 	"net"
 	"net/http"
 	"sync"
@@ -49,6 +46,7 @@ type host struct {
 	wg        sync.WaitGroup
 	closed    bool
 	code      string
+	codePath  string
 	failures  int
 	reset     time.Time
 	next      int
@@ -56,17 +54,7 @@ type host struct {
 }
 
 func newHost(cfg settings, source captureFunc) *host {
-	h := &host{downloads: localDownloads(), cfg: cfg, capture: source, sessions: make(map[int]*session)}
-	h.rotate()
-	return h
-}
-func (h *host) rotate() {
-	n, err := rand.Int(rand.Reader, big.NewInt(100000000))
-	if err != nil {
-		panic(err)
-	}
-	h.code = fmt.Sprintf("%08d", n)
-	h.failures = 0
+	return &host{downloads: localDownloads(), cfg: cfg, capture: source, code: freshCode(), sessions: make(map[int]*session)}
 }
 
 type status struct {
