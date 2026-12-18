@@ -54,7 +54,9 @@ While hosting, use the menu bar display icon to reopen the host window, open the
 
 When macOS asks, grant Screen Recording permission to the launching app or terminal under **System Settings → Privacy & Security**. Restart the host if requested. Allow local network access if prompted. Each viewer gets a temporary display. Choose a resolution on the viewer before connecting. Use **System Settings → Displays → Arrange** to place it. Turn mirroring off.
 
-For crisp text, match the viewer's physical resolution and use full screen. At 2560 × 1440 or 2560 × 1600, choose **Larger Mac text and controls (2×)** before connecting for Retina rendering. For example, 2560 × 1600 becomes a 1280 × 800 workspace while the stream still carries 2560 × 1600 pixels. The viewer preselects this option when it detects a matching 2× screen.
+With an updated desktop viewer, entering full screen resizes the same virtual display to the viewer’s usable area and matches its 1× or 2× backing scale. Leaving full screen restores the size and scale chosen at pairing. The desktop can be up to 5120 pixels per edge and 16 megapixels in total. Above 4096 pixels on either edge the host reduces the H.264 video size proportionally while keeping the full desktop resolution. Unsupported sizes keep the pairing settings.
+
+For windowed or browser viewing at 2560 × 1440 or 2560 × 1600, choose **Larger Mac text and controls (2×)** before connecting for Retina rendering. For example, 2560 × 1600 becomes a 1280 × 800 workspace while the stream still carries 2560 × 1600 pixels. The viewer preselects this option when it detects a matching 2× screen.
 
 The host uses the undocumented CoreGraphics virtual display interface and ScreenCaptureKit. OS updates may change compatibility. [Chromium's virtual display implementation](https://chromium.googlesource.com/chromium/src/+/HEAD/ui/display/mac/test/virtual_display_util_mac.mm) documents the underlying interface.
 

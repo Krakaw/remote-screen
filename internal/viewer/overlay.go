@@ -54,6 +54,10 @@ func (o *overlays) message(text bool, b []byte) {
 		return
 	}
 	if text {
+		if string(b) == protocol.ResetTiles {
+			o.invalidate()
+			return
+		}
 		id, n, ok := protocol.Header(string(b))
 		size, gen := o.d.geometry()
 		if !ok || size.Width != 0 && size.Rect(id).Empty() {

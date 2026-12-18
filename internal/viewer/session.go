@@ -164,6 +164,7 @@ func Run(parent context.Context, e Endpoint, pin string, req protocol.Request, d
 	defer timeout.Stop()
 	var policy policy
 	var previousLoss int32
+	current := ws.initial
 	active := ""
 	update := func() error {
 		mode := policy.effective(d.Stats().Preference)
@@ -203,6 +204,19 @@ func Run(parent context.Context, e Endpoint, pin string, req protocol.Request, d
 				return errors.New("No decoded frame. Check host capture and UDP ports 8485–8500")
 			}
 		case now := <-ticker.C:
+			if ws.info.LiveResize {
+				next := d.target(ws.initial)
+				if ws.info.Demo {
+					next.Retina = false
+				}
+				if next != current {
+					ws.SetWriteDeadline(time.Now().Add(3 * time.Second))
+					if ws.WriteJSON(protocol.Resize{Resize: next}) != nil {
+						return errDisconnected
+					}
+					current = next
+				}
+			}
 			dt := now.Sub(previous)
 			previous = now
 			pair, ok := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePairStats()

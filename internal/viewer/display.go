@@ -68,12 +68,31 @@ type Display struct {
 	generation                               uint64
 	resizePending                            bool
 	stats                                    Stats
+	fullscreen                               protocol.Screen
 	submitted, decoded, packets, bytes, lost int
 }
 
 func NewDisplay(preference string) *Display {
 	return &Display{pointer: protocol.Pointer{X: -1, Y: -1}, stats: Stats{Preference: preference, Mode: protocol.Desktop}, patches: map[int]Patch{}, visible: map[int]bool{}}
 }
+
+// SetFullscreen publishes the current viewport for the signaling loop.
+// A zero value means restore the original pairing settings.
+func (d *Display) SetFullscreen(s protocol.Screen) {
+	d.mu.Lock()
+	d.fullscreen = s
+	d.mu.Unlock()
+}
+
+func (d *Display) target(initial protocol.Screen) protocol.Screen {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.fullscreen.Valid() {
+		return d.fullscreen
+	}
+	return initial
+}
+
 func (d *Display) SetMode(mode string) { d.mu.Lock(); d.stats.Preference = mode; d.mu.Unlock() }
 func (d *Display) Stats() Stats {
 	d.mu.Lock()

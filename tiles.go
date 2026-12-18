@@ -9,22 +9,37 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
+const resetTiles = -2
+
 // At most one outstanding change per tile. Clears preempt PNG transfers,
 // including transfers for other tiles, so stale pixels disappear promptly.
 type tileQueue struct {
-	mu      sync.Mutex
-	pending map[int][]byte
-	wake    chan struct{}
+	mu           sync.Mutex
+	pending      map[int][]byte
+	wake         chan struct{}
+	resetPending bool
 }
 
 func newTileQueue() *tileQueue {
 	return &tileQueue{pending: make(map[int][]byte), wake: make(chan struct{}, 1)}
 }
 
+func (q *tileQueue) reset() {
+	q.mu.Lock()
+	clear(q.pending)
+	q.resetPending = true
+	q.mu.Unlock()
+	q.notify()
+}
+
 func (q *tileQueue) publish(id int, png []byte) {
 	q.mu.Lock()
 	q.pending[id] = png
 	q.mu.Unlock()
+	q.notify()
+}
+
+func (q *tileQueue) notify() {
 	select {
 	case q.wake <- struct{}{}:
 	default:
@@ -34,6 +49,10 @@ func (q *tileQueue) publish(id int, png []byte) {
 func (q *tileQueue) take() (int, []byte) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.resetPending {
+		q.resetPending = false
+		return resetTiles, nil
+	}
 	id := -1
 	for i, data := range q.pending {
 		if data == nil {
@@ -55,7 +74,7 @@ func (q *tileQueue) take() (int, []byte) {
 func (q *tileQueue) preempt(id int) (cancel bool, clear int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if _, ok := q.pending[id]; ok {
+	if _, ok := q.pending[id]; ok || q.resetPending {
 		return true, -1
 	}
 	for i, data := range q.pending {
@@ -80,6 +99,14 @@ func (q *tileQueue) run(ctx context.Context, ch *webrtc.DataChannel, out *stream
 	var next time.Time
 	for ctx.Err() == nil {
 		id, png := q.take()
+		// Send the boundary in order with PNG chunks. A scale-only
+		// transition does not change the decoded frame dimensions.
+		if id == resetTiles {
+			if ch.SendText(protocol.ResetTiles) != nil {
+				return
+			}
+			continue
+		}
 		if id < 0 {
 			select {
 			case <-ctx.Done():

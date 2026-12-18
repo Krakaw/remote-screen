@@ -87,6 +87,16 @@ func preferredSize(width, height int) int {
 	return best
 }
 
+// Size reports the drawable in backing pixels, already multiplied by the
+// window scale. Don't use the panel resolution or include a camera cutout.
+func fullscreenScreen(width, height int, scale float64) protocol.Screen {
+	s := protocol.Screen{Mode: protocol.Mode{Width: width &^ 1, Height: height &^ 1}, Retina: scale >= 2}
+	if !s.Valid() {
+		return protocol.Screen{}
+	}
+	return s
+}
+
 func window(ctx context.Context, o options, chooseRole bool, start StartHost) error {
 	w, err := platform.OpenWindow()
 	if err != nil {
@@ -165,6 +175,13 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 		if width > 16384 || height > 16384 || int64(width)*int64(height) > 67108864 {
 			u.Frame.Close()
 			return errors.New("Window exceeds maximum render size")
+		}
+		if a.phase == watching {
+			var target protocol.Screen
+			if w.IsFullscreen() {
+				target = fullscreenScreen(width, height, scale)
+			}
+			a.display.SetFullscreen(target)
 		}
 		scale = min(scale, float64(width)/540, float64(height)/510)
 		if a.screen != image.Pt(width, height) || a.scale != scale {

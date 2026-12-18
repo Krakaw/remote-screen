@@ -40,6 +40,7 @@ type settings struct {
 	Fingerprint string
 	Platform    string
 	Demo        bool
+	LiveResize  bool
 }
 
 // AppKit requires its event loop on the process main thread.
@@ -158,7 +159,7 @@ func startHost(opts hostOptions) (*runningHost, error) {
 		public.Close()
 		return nil, err
 	}
-	cfg := settings{Platform: runtime.GOOS, Demo: opts.demo}
+	cfg := settings{Platform: runtime.GOOS, Demo: opts.demo, LiveResize: runtime.GOOS == "darwin"}
 	source := capture
 	if opts.demo {
 		source = pattern
@@ -287,7 +288,7 @@ func (h *host) viewer() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /stream", h.stream)
 	m.HandleFunc("GET /mode", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(settings{Demo: h.cfg.Demo, Platform: h.cfg.Platform})
+		json.NewEncoder(w).Encode(settings{Demo: h.cfg.Demo, Platform: h.cfg.Platform, LiveResize: h.cfg.LiveResize})
 	})
 	return h.site(m)
 }

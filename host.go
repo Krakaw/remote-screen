@@ -27,13 +27,12 @@ type display struct {
 	ID, Slot int
 	IP       string
 	mode
-	Live       bool
-	Encoder    string
-	TargetKbps int
+	Live, Retina bool
+	Encoder      string
+	TargetKbps   int
 }
 type session struct {
 	display
-	retina  bool
 	regions bool
 	stop    context.CancelFunc
 }
@@ -113,7 +112,7 @@ func (h *host) join(req request, ip string,
 			continue
 		}
 		h.next++
-		s := &session{display: display{ID: h.next, Slot: i, IP: ip, mode: req.Mode}, regions: req.Regions, retina: req.Retina && req.Width >= 2560, stop: stop}
+		s := &session{display: display{ID: h.next, Slot: i, IP: ip, mode: req.Mode, Retina: req.Retina && req.Width >= 2560}, regions: req.Regions, stop: stop}
 		h.sessions[s.ID] = s
 		h.wg.Add(1)
 		return s, nil

@@ -113,3 +113,20 @@ func TestPacing(t *testing.T) {
 		t.Fatal("bad send deadlines")
 	}
 }
+
+func TestResizeCancelsTiles(t *testing.T) {
+	q := newTileQueue()
+	q.publish(1, []byte("in flight"))
+	id, _ := q.take()
+	q.publish(2, []byte("stale"))
+	q.reset()
+	q.publish(3, []byte("new"))
+	if cancel, _ := q.preempt(id); !cancel {
+		t.Fatal("old transfer survived resize")
+	}
+	for _, want := range []int{resetTiles, 3, -1} {
+		if got, _ := q.take(); got != want {
+			t.Fatalf("tile %d, want %d", got, want)
+		}
+	}
+}

@@ -27,11 +27,13 @@ The Windows and Linux builds use a shared GStreamer decoder and SDL2 renderer. T
 
 ## Viewing controls
 
+When you enter full screen in the desktop app, an updated Mac host matches the available viewing area and chooses 1× or 2× Retina scaling. This works with **F** and the Mac window’s green button. Leaving full screen restores your pairing screen settings without disconnecting. Older hosts keep the selected mode.
+
 Move the viewing computer's mouse to reveal controls. The host pointer appears separately.
 
 | Key | Action |
 | --- | --- |
-| F | Toggle full screen. For sharp text, match the stream to the viewing display's physical resolution. |
+| F | Toggle full screen. With an updated Mac host the desktop matches the viewing area automatically. |
 | N | Toggle aspect fit and 1:1 pixels. A larger source is cropped in 1:1 mode. |
 | M | Cycle Auto, Desktop and Smooth video. The viewer remembers this preference locally. |
 | D | Toggle diagnostics. |

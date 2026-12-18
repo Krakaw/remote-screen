@@ -29,6 +29,7 @@ const (
 	MaxStillBytes = 4 << 20
 	MaxChunk      = 12 << 10
 	Full          = -1
+	ResetTiles    = "reset-tiles"
 )
 
 func TileHeader(id, length int) string { return fmt.Sprintf("tile %d %d", id, length) }
@@ -88,4 +89,26 @@ func ReadPointer(b []byte) (Pointer, bool) {
 		return Pointer{}, false
 	}
 	return Pointer{binary.BigEndian.Uint32(b), int(int16(binary.BigEndian.Uint16(b[4:]))), int(int16(binary.BigEndian.Uint16(b[6:])))}, true
+}
+
+// Screen describes the backing pixels of one virtual display. Retina presents
+// two pixels per logical point in each direction, independently of video fit.
+type Screen struct {
+	Mode
+	Retina bool
+}
+
+type Resize struct {
+	Resize Screen `json:"resize"`
+}
+
+// Bound the dimensions before multiplying. H.264 4:2:0 needs even edges and
+// the native decoder limits the total surface to 16 megapixels.
+const MaxEdge = 5120
+
+func (s Screen) Valid() bool {
+	w, h := s.Width, s.Height
+	return w >= 480 && h >= 480 && w <= MaxEdge && h <= MaxEdge &&
+		w%2 == 0 && h%2 == 0 && w*h <= 1<<24 &&
+		(!s.Retina || min(w, h) >= 960)
 }

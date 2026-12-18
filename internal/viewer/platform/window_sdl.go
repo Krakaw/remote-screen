@@ -191,6 +191,7 @@ func (w *Window) Cursor(show bool) {
 		w.cursor(0)
 	}
 }
+func (w *Window) IsFullscreen() bool { return w.full }
 func (w *Window) Fullscreen() {
 	flag := uint32(0x1001)
 	if w.full {

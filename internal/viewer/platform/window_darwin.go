@@ -11,6 +11,7 @@ int nextEvent(char *text,int *x,int *y);
 double monitorSize(int *w,int *h);
 double windowSize(int *w,int *h);
 void toggleFullscreen(void);
+int isFullscreen(void);
 void cursorVisible(int visible);
 void drawStart(int clear,int reset,int x,int y,int w,int h,int sw,int sh);
 int presentSurface(void *buffer, double age);
@@ -60,6 +61,7 @@ func (*Window) Next() (Event, bool) {
 	}
 	return Event{Kind: []string{"", "move", "click", "key", "text", "paste", "quit", "sleep"}[event], Text: C.GoString(&text[0]), X: int(x), Y: int(y)}, true
 }
+func (*Window) IsFullscreen() bool  { return C.isFullscreen() != 0 }
 func (*Window) Fullscreen()         { C.toggleFullscreen() }
 func (*Window) Cursor(visible bool) { C.cursorVisible(boolean(visible)) }
 func boolean(b bool) C.int {

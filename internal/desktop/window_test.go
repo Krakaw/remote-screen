@@ -156,3 +156,21 @@ func TestViewerReconnectCode(t *testing.T) {
 		t.Fatal("pairing code carried over to edited address")
 	}
 }
+
+func TestFullscreenScreen(t *testing.T) {
+	for _, tc := range []struct {
+		width, height int
+		scale         float64
+		want          protocol.Screen
+	}{
+		{4112, 2580, 2, protocol.Screen{Mode: protocol.Mode{Width: 4112, Height: 2580}, Retina: true}},
+		{1920, 1080, 1, protocol.Screen{Mode: protocol.Mode{Width: 1920, Height: 1080}}},
+		{2561, 1441, 1, protocol.Screen{Mode: protocol.Mode{Width: 2560, Height: 1440}}},
+		{0, 0, 2, protocol.Screen{}},
+		{8192, 4320, 2, protocol.Screen{}},
+	} {
+		if got := fullscreenScreen(tc.width, tc.height, tc.scale); got != tc.want {
+			t.Errorf("fullscreen %dx%d at %g× got %+v, want %+v", tc.width, tc.height, tc.scale, got, tc.want)
+		}
+	}
+}

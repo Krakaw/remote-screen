@@ -6,10 +6,17 @@
 #import <QuartzCore/CATransaction.h>
 #import <CoreVideo/CoreVideo.h>
 
-static BOOL quitting, sleeping, cursorHidden;
+static BOOL quitting, sleeping, cursorHidden, fullscreen;
+
+int isFullscreen(void) { return fullscreen; }
 @interface ScreenDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @end
 @implementation ScreenDelegate
+// Wait for the actual content bounds after AppKit's animation, including
+// fullscreen entered via the green window button or a system shortcut.
+- (void)windowDidEnterFullScreen:(NSNotification *)note { fullscreen = YES; }
+- (void)windowWillExitFullScreen:(NSNotification *)note { fullscreen = NO; }
+- (void)windowDidFailToExitFullScreen:(NSWindow *)sender { fullscreen = YES; }
 - (BOOL)windowShouldClose:(NSWindow *)sender {
     quitting = YES;
     return NO;

@@ -30,10 +30,12 @@
 
 static CGVirtualDisplay *monitor;
 static BOOL wantsRetina;
+static int monitorWidth, monitorHeight;
 static SCStream *captureStream;
 
-static BOOL createMonitor(int slot, int w, int h, BOOL retina) {
-    wantsRetina=retina;
+static BOOL setMonitorMode(int w, int h, BOOL retina);
+
+static BOOL createMonitor(int slot, int w, int h, BOOL retina, int maxEdge) {
     CGVirtualDisplayDescriptor *d = [NSClassFromString(@"CGVirtualDisplayDescriptor") new];
     d.name = [NSString stringWithFormat:@"Remote Screen %d", slot];
     d.queue = dispatch_get_main_queue();
@@ -41,20 +43,29 @@ static BOOL createMonitor(int slot, int w, int h, BOOL retina) {
     d.productID = retina ? 0x102 : 0x101;
     d.serialNum = slot;
     d.sizeInMillimeters = CGSizeMake(w * 25.4 / 110, h * 25.4 / 110);
-    d.maxPixelsWide = w;
-    d.maxPixelsHigh = h;
+    // The same display can switch between windowed and fullscreen modes.
+    d.maxPixelsWide = maxEdge;
+    d.maxPixelsHigh = maxEdge;
     d.whitePoint = CGPointMake(0.3127, 0.329);
     d.redPrimary = CGPointMake(0.64, 0.33);
     d.greenPrimary = CGPointMake(0.30, 0.60);
     d.bluePrimary = CGPointMake(0.15, 0.06);
     monitor = [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:d];
+    return setMonitorMode(w,h,retina);
+}
+
+static BOOL setMonitorMode(int w, int h, BOOL retina) {
     CGVirtualDisplayMode *mode = [[NSClassFromString(@"CGVirtualDisplayMode") alloc]
         initWithWidth:(retina ? w/2 : w) height:(retina ? h/2 : h) refreshRate:60];
     if (!monitor || !mode) return NO;
     CGVirtualDisplaySettings *settings = [NSClassFromString(@"CGVirtualDisplaySettings") new];
     settings.hiDPI = retina;
     settings.modes = @[mode];
-    return settings && [monitor applySettings:settings];
+    if (!settings || ![monitor applySettings:settings]) return NO;
+    monitorWidth = w;
+    monitorHeight = h;
+    wantsRetina = retina;
+    return YES;
 }
 
 // VideoToolbox outputs AVCC. WebRTC's H.264 payloader expects Annex B with
@@ -114,6 +125,9 @@ static CVPixelBufferRef latest;
 static CFTimeInterval lastEncode, lastChange;
 static int refinements;
 static BOOL enableDetail, enableRegions;
+static int videoWidth, videoHeight;
+static CGRect streamBounds;
+extern void resetRegions(int width, int height);
 extern void scanRegions(void *base, int stride, int height);
 
 void emitTile(int id, void *data, int length) {
@@ -163,6 +177,22 @@ static void createEncoder(int width, int height, int kbps) {
     printf("encoder %d 0\n", hardwareRequired || (active && CFEqual(active, kCFBooleanTrue)));
     if (active) CFRelease(active);
     fflush(stdout);
+}
+
+// Only the serial video queue touches capture buffers during a resize.
+static void replaceEncoder(int width, int height, BOOL retina, int encodedWidth, int encodedHeight) {
+    if (latest) CVPixelBufferRelease(latest);
+    latest = NULL;
+    lastChange = 0;
+    VTCompressionSessionCompleteFrames(encoder,kCMTimeInvalid);
+    VTCompressionSessionInvalidate(encoder);
+    CFRelease(encoder);
+    encoder = NULL;
+    videoWidth = encodedWidth;
+    videoHeight = encodedHeight;
+    if (enableRegions) resetRegions(videoWidth,videoHeight);
+    printf("%s %d %d\n", retina ? "retina" : "screen", width, height);
+    createEncoder(videoWidth,videoHeight,atomic_load(&desiredRate));
 }
 
 static void encode(CVPixelBufferRef pixels, CMTime pts, BOOL repair) {
@@ -234,6 +264,8 @@ static void refreshDetail(void) {
 static void pollDisplay(int width, int height) {
     @autoreleasepool {
         CGRect bounds = CGDisplayBounds(monitor.displayID);
+        // Core Graphics can still have the geometry from before applySettings.
+        if (!CGSizeEqualToSize(bounds.size,streamBounds.size)) bounds = streamBounds;
         CGEventRef event = CGEventCreate(NULL);
         if (!event) return;
         CGPoint pos = CGEventGetLocation(event);
@@ -288,9 +320,71 @@ static void testPattern(int slot,int width,int height) {
             updatePointer(x,height/2);
         }
     });
+    dispatch_source_set_cancel_handler(clockSource, ^{ CVPixelBufferPoolRelease(pool); });
 }
 
 static void startStream(int width, int height, int attempts);
+
+// Main-queue state. At most one stream can be stopping or starting. Keep
+// the last request if the user toggles fullscreen again during that time.
+static BOOL transitioning;
+static dispatch_block_t pendingResize;
+static int patternSlot;
+static void streamReady(void) {
+    transitioning = NO;
+    dispatch_block_t next = pendingResize;
+    pendingResize = nil;
+    if (next) next();
+}
+
+extern int switchMode(unsigned int id, int width, int height, int retina);
+static BOOL applyMode(int width, int height, BOOL retina) {
+    return setMonitorMode(width,height,retina) && switchMode(monitor.displayID,width,height,retina);
+}
+
+static void resizeOnMain(int width, int height, int retina, int encodedWidth, int encodedHeight) {
+    if (patternSlot) {
+        dispatch_async(videoQueue, ^{
+            if (videoWidth == encodedWidth && videoHeight == encodedHeight) return;
+            dispatch_source_cancel(clockSource);
+            replaceEncoder(width,height,NO,encodedWidth,encodedHeight);
+            testPattern(patternSlot,videoWidth,videoHeight);
+        });
+        return;
+    }
+    if (transitioning) {
+        pendingResize = ^{ resizeOnMain(width,height,retina,encodedWidth,encodedHeight); };
+        return;
+    }
+    if (width == monitorWidth && height == monitorHeight && retina == wantsRetina) return;
+    transitioning = YES;
+    SCStream *old = captureStream;
+    captureStream = nil;
+    [old stopCaptureWithCompletionHandler:^(NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            // Don't destroy the virtual monitor: doing so moves its windows
+            // onto the primary screen and loses its display arrangement.
+            int oldWidth = monitorWidth, oldHeight = monitorHeight;
+            BOOL oldRetina = wantsRetina;
+            if (applyMode(width,height,retina)) {
+                dispatch_sync(videoQueue, ^{ replaceEncoder(width,height,retina,encodedWidth,encodedHeight); });
+            } else {
+                NSLog(@"Could not switch virtual display mode, restoring previous size");
+                if (!applyMode(oldWidth,oldHeight,oldRetina)) {
+                    NSLog(@"Could not restore virtual display mode");
+                    exit(1);
+                }
+            }
+            startStream(videoWidth,videoHeight,15);
+        });
+    }];
+}
+
+void resizeDisplay(int width, int height, int retina, int encodedWidth, int encodedHeight) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        resizeOnMain(width,height,retina,encodedWidth,encodedHeight);
+    });
+}
 
 void stopDisplay(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -333,8 +427,10 @@ static BOOL samePixels(CVPixelBufferRef a, CVPixelBufferRef b) {
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
     // WindowServer can interrupt the other streams when a sibling display
     // goes away. Reattach only to this monitor. Honor explicit user stops.
-    if (error.code == SCStreamErrorFailedApplicationConnectionInterrupted) {
-        dispatch_async(dispatch_get_main_queue(), ^{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (stream != captureStream) return;
+        if (error.code == SCStreamErrorFailedApplicationConnectionInterrupted) {
+            transitioning = YES;
             static NSTimeInterval last;
             static int failures;
             NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
@@ -344,15 +440,15 @@ static BOOL samePixels(CVPixelBufferRef a, CVPixelBufferRef b) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 400 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
                 startStream(self.width, self.height, 15);
             });
-        });
-        return;
-    }
-    NSLog(@"Stream stopped: %@", error);
-    exit(1);
+            return;
+        }
+        NSLog(@"Stream stopped: %@", error);
+        exit(1);
+    });
 }
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
     @autoreleasepool {
-        if (!CMSampleBufferIsValid(sample)) return;
+        if (self.width != videoWidth || self.height != videoHeight || !CMSampleBufferIsValid(sample)) return;
         NSArray *info = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
         NSNumber *status = info.firstObject[SCStreamFrameInfoStatus];
         if (!status || (status.intValue != SCFrameStatusComplete && status.intValue != SCFrameStatusStarted)) return;
@@ -402,7 +498,14 @@ static BOOL ensureMode(CGDirectDisplayID target, int w, int h) {
         CGDisplayModeRef mode = (__bridge CGDisplayModeRef)entry;
         if (CGDisplayModeGetWidth(mode) == logicalWidth && CGDisplayModeGetHeight(mode) == logicalHeight &&
             CGDisplayModeGetPixelWidth(mode) == w && CGDisplayModeGetPixelHeight(mode) == h) {
-            CGDisplaySetDisplayMode(target,mode,NULL);
+            // The mode must outlive the short-lived selector process.
+            CGDisplayConfigRef config;
+            if (CGBeginDisplayConfiguration(&config) == kCGErrorSuccess) {
+                if (CGConfigureDisplayWithDisplayMode(config,target,mode,NULL) == kCGErrorSuccess)
+                    CGCompleteDisplayConfiguration(config,kCGConfigureForSession);
+                else
+                    CGCancelDisplayConfiguration(config);
+            }
             break;
         }
     }
@@ -410,66 +513,95 @@ static BOOL ensureMode(CGDirectDisplayID target, int w, int h) {
     return NO;
 }
 
+int selectDisplayMode(unsigned int target, int width, int height, int retina) {
+    @autoreleasepool {
+        if (!CGDisplayIsActive(target) || CGDisplayIsInMirrorSet(target) ||
+            CGDisplayVendorNumber(target) != 0x5253 ||
+            (CGDisplayModelNumber(target) != 0x101 && CGDisplayModelNumber(target) != 0x102)) return 0;
+        wantsRetina = retina;
+        for (int i=0; i<10; i++) {
+            if (ensureMode(target,width,height)) return 1;
+            [NSThread sleepForTimeInterval:0.1];
+        }
+        return 0;
+    }
+}
+
 static void startStream(int width, int height, int attempts) {
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
-        if (error) {
-            NSLog(@"Screen Recording access failed: %@", error);
-            exit(1);
-        }
-        CGDirectDisplayID target = monitor.displayID;
-        SCDisplay *display = nil;
-        for (SCDisplay *candidate in content.displays) {
-            if (candidate.displayID == target) display = candidate;
-        }
-        if (!display || !CGDisplayIsActive(target) || CGDisplayIsInMirrorSet(target) || !ensureMode(target,width,height)) {
-            if (attempts == 0) {
-                NSLog(@"No extended display for ID %u", target);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (error) {
+                NSLog(@"Screen Recording access failed: %@", error);
                 exit(1);
             }
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-                startStream(width, height, attempts - 1);
+            CGDirectDisplayID target = monitor.displayID;
+            SCDisplay *display = nil;
+            for (SCDisplay *candidate in content.displays) {
+                if (candidate.displayID == target) display = candidate;
+            }
+            int scale = wantsRetina ? 2 : 1;
+            // Only the initial mode needs selecting here. After a resize the
+            // selector has already checked both pixel and point dimensions.
+            if (!display || !CGDisplayIsActive(target) || CGDisplayIsInMirrorSet(target) ||
+                (!output && !ensureMode(target,monitorWidth,monitorHeight))) {
+                if (attempts == 0) {
+                    NSLog(@"No extended display for ID %u", target);
+                    exit(1);
+                }
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                    startStream(width, height, attempts - 1);
+                });
+                return;
+            }
+            dispatch_sync(videoQueue, ^{
+                streamBounds = display.frame;
+                streamBounds.size = CGSizeMake(monitorWidth/scale,monitorHeight/scale);
             });
-            return;
-        }
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
-        SCStreamConfiguration *config = [SCStreamConfiguration new];
-        config.width = width;
-        config.height = height;
-        // The virtual display itself refreshes at 60 Hz. A second 60 Hz
-        // throttle can reject slightly early frames on alternating refreshes.
-        config.minimumFrameInterval = kCMTimeZero;
-        config.showsCursor = NO;
-        config.queueDepth = 3;
-        config.pixelFormat = kCVPixelFormatType_32BGRA;
-        if (enableRegions) config.colorSpaceName = kCGColorSpaceSRGB;
-        output = [Output new];
-        output.width = width;
-        output.height = height;
+            SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+            SCStreamConfiguration *config = [SCStreamConfiguration new];
+            config.width = width;
+            config.height = height;
+            // The virtual display itself refreshes at 60 Hz. A second 60 Hz
+            // throttle can reject slightly early frames on alternating refreshes.
+            config.minimumFrameInterval = kCMTimeZero;
+            config.showsCursor = NO;
+            config.queueDepth = 3;
+            config.pixelFormat = kCVPixelFormatType_32BGRA;
+            if (enableRegions) config.colorSpaceName = kCGColorSpaceSRGB;
+            output = [Output new];
+            output.width = width;
+            output.height = height;
 
-        captureStream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:output];
+            captureStream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:output];
 
-        NSError *failure;
-        if (![captureStream addStreamOutput:output type:SCStreamOutputTypeScreen sampleHandlerQueue:videoQueue error:&failure]) {
-            NSLog(@"Could not attach output: %@", failure);
-            exit(1);
-        }
-        [captureStream startCaptureWithCompletionHandler:^(NSError *reason) {
-            if (reason) {
-                NSLog(@"Could not start capture: %@", reason);
+            NSError *failure;
+            if (![captureStream addStreamOutput:output type:SCStreamOutputTypeScreen sampleHandlerQueue:videoQueue error:&failure]) {
+                NSLog(@"Could not attach output: %@", failure);
                 exit(1);
             }
-        }];
+            [captureStream startCaptureWithCompletionHandler:^(NSError *reason) {
+                if (reason) {
+                    NSLog(@"Could not start capture: %@", reason);
+                    exit(1);
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{ streamReady(); });
+            }];
+        });
     }];
 }
 
-int runDisplay(int slot, int width, int height, int demo, int kbps) {
+int runDisplay(int slot, int width, int height, int demo, int kbps, int maxEdge) {
     @autoreleasepool {
         enableRegions = [NSProcessInfo.processInfo.environment[@"REMOTE_SCREEN_REGIONS"] isEqual:@"1"];
         enableDetail = getenv("REMOTE_SCREEN_DETAIL") != NULL;
         videoQueue = dispatch_queue_create("remote-screen.encode", DISPATCH_QUEUE_SERIAL);
+        videoWidth = width;
+        videoHeight = height;
+        if (enableRegions) resetRegions(width,height);
         createEncoder(width,height,kbps);
         if (demo == 1) {
+            patternSlot = slot;
             testPattern(slot,width,height);
             dispatch_main();
         }
@@ -477,12 +609,13 @@ int runDisplay(int slot, int width, int height, int demo, int kbps) {
             NSLog(@"Screen Recording permission required");
             return 1;
         }
-        if (!createMonitor(slot, width, height, demo == 2)) {
+        if (!createMonitor(slot, width, height, demo == 2, maxEdge)) {
             NSLog(@"Virtual display creation failed");
             return 1;
         }
+        transitioning = YES;
         startStream(width, height, 15);
-        schedule(videoQueue,120,^{ pollDisplay(width,height); });
+        schedule(videoQueue,120,^{ pollDisplay(videoWidth,videoHeight); });
         CFRunLoopRun();
         return 0;
     }

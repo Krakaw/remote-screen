@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net"
@@ -29,6 +30,8 @@ type streamOutput struct {
 	cursor       func(int, int)
 	still        func([]byte)
 	retina       bool
+	resize       <-chan protocol.Screen
+	resized      func(protocol.Screen)
 	tile         func(int, []byte)
 	lastMotion   atomic.Int64
 	backoffUntil atomic.Int64
@@ -151,6 +154,7 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 	c.SetPongHandler(func(string) error { extend(); return nil })
 	c.SetReadLimit(128)
 	var cinema atomic.Bool
+	resize := make(chan protocol.Screen, 1)
 	go func() {
 		defer cancel()
 		for {
@@ -164,7 +168,16 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 			case protocol.Desktop:
 				cinema.Store(false)
 			default:
-				return
+				var msg protocol.Resize
+				if !h.cfg.LiveResize || json.Unmarshal(message, &msg) != nil || !msg.Resize.Valid() {
+					return
+				}
+				// Only the latest settled viewport matters during a transition.
+				select {
+				case <-resize:
+				default:
+				}
+				resize <- msg.Resize
 			}
 			extend()
 		}
@@ -178,15 +191,24 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 	}
 
 	defer cancel()
-	out := &streamOutput{still: details.publish, retina: s.retina}
+	out := &streamOutput{still: details.publish, retina: s.Retina, resize: resize}
 	out.kbps.Store(initialRate(s.mode))
+	var q *tileQueue
 	if s.regions {
-		q := newTileQueue()
+		q = newTileQueue()
 		out.tile = q.publish
 		out.still = nil
 		go q.run(ctx, details.channel, out)
 	} else {
 		go details.run(ctx)
+	}
+	out.resized = func(next protocol.Screen) {
+		if q != nil {
+			q.reset()
+		}
+		h.mu.Lock()
+		s.mode, s.Retina = next.Mode, next.Retina
+		h.mu.Unlock()
 	}
 	out.info = func(m mode, encoder string) {
 		h.mu.Lock()

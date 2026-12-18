@@ -113,8 +113,9 @@ func (e Endpoint) tlsConfig(approved string) (*tls.Config, error) {
 }
 
 type HostInfo struct {
-	Platform string
-	Demo     bool
+	Platform   string
+	Demo       bool
+	LiveResize bool
 }
 
 func (e Endpoint) info(ctx context.Context, cfg *tls.Config) (HostInfo, error) {
@@ -136,7 +137,13 @@ func (e Endpoint) info(ctx context.Context, cfg *tls.Config) (HostInfo, error) {
 	return info, nil
 }
 
-func (e Endpoint) pair(ctx context.Context, pin string, request protocol.Request) (*websocket.Conn, error) {
+type pairing struct {
+	*websocket.Conn
+	info    HostInfo
+	initial protocol.Screen
+}
+
+func (e Endpoint) pair(ctx context.Context, pin string, request protocol.Request) (*pairing, error) {
 	if !ValidCode(request.Code) {
 		return nil, errors.New("Enter all eight digits of the pairing code")
 	}
@@ -168,5 +175,5 @@ func (e Endpoint) pair(ctx context.Context, pin string, request protocol.Request
 		ws.Close()
 		return nil, err
 	}
-	return ws, nil
+	return &pairing{ws, info, protocol.Screen{Mode: request.Mode, Retina: request.Retina}}, nil
 }

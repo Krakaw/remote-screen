@@ -279,7 +279,7 @@ func (p *painter) form(x, y, w int) {
 			}
 			p.text(x+27, y+207, 14, ink, "Larger Mac text and controls (2×)")
 		} else {
-			p.text(x, y+207, 13, muted, "For sharper text, match the viewing screen’s resolution.")
+			p.text(x, y+207, 13, muted, "Full screen adjusts automatically with a Mac host.")
 		}
 		p.button("connect", x, y+231, w, 47, "Connect display", white, orange)
 		if p.status != "" {
@@ -353,7 +353,7 @@ func (p *painter) stream(w, h int) {
 			display = p.win.PresentationDelay()
 		}
 		rows := [][2]string{
-			{"Playback", mode}, {"Resolution", resolution(s.Size)}, {"Decoder", s.Decoder},
+			{"Playback", mode}, {"Video size", resolution(s.Size)}, {"Decoder", s.Decoder},
 			{"Submitted frames", fmt.Sprintf("%d fps", s.FPS)}, {"Video bitrate", fmt.Sprintf("%.2f Mbps", s.Mbps)},
 			{"Round trip", millis(s.RTT)}, {"Network jitter", millis(s.Jitter)}, {"Target buffer", millis(s.Buffer)},
 			{"Decode", millis(s.Decode)}, {"Receive to submit", millis(s.Latency)}, {"Receive to display", millis(display)}, {"Estimated loss", loss},

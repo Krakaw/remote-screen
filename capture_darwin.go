@@ -7,8 +7,10 @@ package main
 #cgo LDFLAGS: -framework Foundation -framework ScreenCaptureKit -framework CoreImage -framework CoreGraphics -framework VideoToolbox -framework CoreMedia -framework CoreVideo
 void emitTile(int id, void *data, int length);
 void stopDisplay(void);
+int selectDisplayMode(unsigned int id, int width, int height, int retina);
+void resizeDisplay(int width, int height, int retina, int videoWidth, int videoHeight);
 void controlEncoder(int kbps, int key);
-int runDisplay(int slot,int width,int height,int demo,int kbps);
+int runDisplay(int slot,int width,int height,int demo,int kbps,int maxEdge);
 */
 import "C"
 
@@ -24,11 +26,31 @@ import (
 	"strconv"
 	"time"
 	"unsafe"
+
+	"remote-screen/internal/protocol"
 )
 
 // Each child owns exactly one capture. Scan synchronously while the
 // CVPixelBuffer is locked. No pointer into the buffer survives this call.
 var childRegions *regionTracker
+var stopRegions func()
+
+// The serial video queue drains the old PNG worker before publishing a
+// different tile grid to the parent.
+//
+//export resetRegions
+func resetRegions(width, height C.int) {
+	if stopRegions != nil {
+		stopRegions()
+	}
+	childRegions = newRegions(mode{Width: int(width), Height: int(height)}, func(id int, data []byte) {
+		C.emitTile(C.int(id), unsafe.Pointer(unsafe.SliceData(data)), C.int(len(data)))
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	stopRegions = func() { cancel(); <-done }
+	go func(r *regionTracker) { defer close(done); r.run(ctx) }(childRegions)
+}
 
 //export scanRegions
 func scanRegions(base unsafe.Pointer, stride, height C.int) {
@@ -42,7 +64,49 @@ func scanRegions(base unsafe.Pointer, stride, height C.int) {
 	childRegions.scan(frame, int(stride), time.Now())
 }
 
+// VideoToolbox can accept a wider H.264 session but fail on the first
+// frame. Keep the desktop at the requested backing size and scale only
+// ScreenCaptureKit's video output. Round the shorter edge to an even size.
+func macVideoMode(m mode) mode {
+	const limit = 4096
+	if edge := max(m.Width, m.Height); edge > limit {
+		m.Width = (m.Width*limit + edge) / (2 * edge) * 2
+		m.Height = (m.Height*limit + edge) / (2 * edge) * 2
+	}
+	return m
+}
+
+// After CGVirtualDisplay.applySettings the owning process can keep the old
+// mode list indefinitely. Select and verify the new backing size in a fresh
+// process, without giving it access to the capture pipe or the video stream.
+//
+//export switchMode
+func switchMode(id C.uint, width, height, retina C.int) C.int {
+	path, err := os.Executable()
+	if err != nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--select-mode", strconv.Itoa(int(id)), strconv.Itoa(int(width)), strconv.Itoa(int(height)), strconv.Itoa(int(retina)))
+	if cmd.Run() != nil {
+		return 0
+	}
+	return 1
+}
+
 func captureChild() bool {
+	if len(os.Args) == 6 && os.Args[1] == "--select-mode" {
+		id, _ := strconv.ParseUint(os.Args[2], 10, 32)
+		width, _ := strconv.Atoi(os.Args[3])
+		height, _ := strconv.Atoi(os.Args[4])
+		retina, _ := strconv.Atoi(os.Args[5])
+		screen := protocol.Screen{Mode: mode{Width: width, Height: height}, Retina: retina == 1}
+		if id == 0 || !screen.Valid() || (retina != 0 && retina != 1) || C.selectDisplayMode(C.uint(id), C.int(width), C.int(height), C.int(retina)) == 0 {
+			os.Exit(1)
+		}
+		return true
+	}
 	if len(os.Args) != 7 || os.Args[1] != "--display-child" {
 		return false
 	}
@@ -51,18 +115,25 @@ func captureChild() bool {
 	height, _ := strconv.Atoi(os.Args[4])
 	demo, _ := strconv.Atoi(os.Args[5])
 	kbps, _ := strconv.Atoi(os.Args[6])
-	if slot < 1 || slot > maxDisplays || width < 1 || width > 4096 || height < 1 || height > 4096 || kbps < 900 || kbps > 30000 {
+	screen := protocol.Screen{Mode: mode{Width: width, Height: height}, Retina: demo == 2}
+	if slot < 1 || slot > maxDisplays || max(width, height) > 4096 || !screen.Valid() || kbps < 900 || kbps > 30000 {
 		os.Exit(2)
-	}
-	if os.Getenv("REMOTE_SCREEN_REGIONS") == "1" {
-		childRegions = newRegions(mode{Width: width, Height: height}, func(id int, data []byte) {
-			C.emitTile(C.int(id), unsafe.Pointer(unsafe.SliceData(data)), C.int(len(data)))
-		})
-		go childRegions.run(context.Background())
 	}
 	go func() {
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
+			var next protocol.Screen
+			if _, err := fmt.Sscanf(scanner.Text(), "resize %d %d %t", &next.Width, &next.Height, &next.Retina); err == nil {
+				if next.Valid() {
+					var retina C.int
+					if next.Retina && demo != 1 {
+						retina = 1
+					}
+					video := macVideoMode(next.Mode)
+					C.resizeDisplay(C.int(next.Width), C.int(next.Height), retina, C.int(video.Width), C.int(video.Height))
+				}
+				continue
+			}
 			var rate, key int
 			if _, err := fmt.Sscanf(scanner.Text(), "%d %d", &rate, &key); err != nil {
 				break
@@ -73,7 +144,7 @@ func captureChild() bool {
 		time.Sleep(2 * time.Second)
 		os.Exit(0)
 	}()
-	os.Exit(int(C.runDisplay(C.int(slot), C.int(width), C.int(height), C.int(demo), C.int(kbps))))
+	os.Exit(int(C.runDisplay(C.int(slot), C.int(width), C.int(height), C.int(demo), C.int(kbps), protocol.MaxEdge)))
 	return true
 }
 
@@ -120,10 +191,21 @@ func macCapture(ctx context.Context, slot int, m mode, out *streamOutput, demo s
 		tick := time.NewTicker(25 * time.Millisecond)
 		defer tick.Stop()
 		last := initial
+		// Coalesce transitions and bound reconfiguration work per viewer.
+		resizeTick := time.NewTicker(500 * time.Millisecond)
+		defer resizeTick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-resizeTick.C:
+				select {
+				case next := <-out.resize:
+					if _, err := fmt.Fprintf(pipe, "resize %d %d %t\n", next.Width, next.Height, next.Retina); err != nil {
+						return
+					}
+				default:
+				}
 			case <-tick.C:
 				rate := out.kbps.Load()
 				key := 0
@@ -154,6 +236,7 @@ func macCapture(ctx context.Context, slot int, m mode, out *streamOutput, demo s
 // A complete access unit has one timestamp. Cursor events share the local
 // helper pipe, but have their own unordered channel on the network.
 func readMacStream(r io.Reader, m mode, out *streamOutput) error {
+	videoMode := macVideoMode(m)
 	reader := bufio.NewReader(r)
 	for {
 		line, err := reader.ReadString('\n')
@@ -166,6 +249,16 @@ func readMacStream(r io.Reader, m mode, out *streamOutput) error {
 			return err
 		}
 		switch kind {
+		case "screen", "retina":
+			next := protocol.Screen{Mode: mode{Width: int(a), Height: int(b)}, Retina: kind == "retina"}
+			if !next.Valid() {
+				return errors.New("invalid capture geometry")
+			}
+			m = next.Mode
+			videoMode = macVideoMode(m)
+			if out.resized != nil {
+				out.resized(next)
+			}
 		case "encoder":
 			encoder := "VideoToolbox (software)"
 			if a == 1 {
@@ -175,7 +268,7 @@ func readMacStream(r io.Reader, m mode, out *streamOutput) error {
 		case "cursor":
 			out.cursor(int(a), int(b))
 		case "tile":
-			if a < 0 || a > maxTileBytes || b < 0 || b >= int64(((m.Width+tileSize-1)/tileSize)*((m.Height+tileSize-1)/tileSize)) {
+			if a < 0 || a > maxTileBytes || b < 0 || b >= int64(videoMode.Count()) {
 				return errors.New("invalid tile")
 			}
 			var data []byte

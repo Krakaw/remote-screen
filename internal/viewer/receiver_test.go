@@ -299,3 +299,28 @@ func TestRejectInvalidLengths(t *testing.T) {
 		}
 	}
 }
+
+func TestFullscreenScaleChange(t *testing.T) {
+	d := NewDisplay(protocol.Desktop)
+	initial := protocol.Screen{Mode: protocol.Mode{Width: 2560, Height: 1440}}
+	full := initial
+	full.Retina = true
+	d.SetFullscreen(full)
+	if d.target(initial) != full {
+		t.Fatal("ignored Retina change")
+	}
+	d.enqueue(&Frame{Size: initial.Mode}, "test", 0)
+	d.Poll(time.Now()).Frame.Close()
+	_, gen := d.geometry()
+	d.patch(0, image.NewRGBA(initial.Rect(0)), gen)
+	o := newOverlays(d)
+	o.message(true, []byte(protocol.ResetTiles))
+	d.patch(0, image.NewRGBA(initial.Rect(0)), gen)
+	if u := d.Poll(time.Now()); !u.Reset || len(u.Patches) > 0 || d.Stats().Tiles != 0 {
+		t.Fatal("stale overlay after scale change")
+	}
+	d.SetFullscreen(protocol.Screen{})
+	if d.target(initial) != initial {
+		t.Fatal("failed to restore windowed scale")
+	}
+}
