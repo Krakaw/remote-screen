@@ -1,0 +1,364 @@
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"log"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/pion/interceptor"
+	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
+	"github.com/pion/rtp/codecs"
+	"github.com/pion/webrtc/v4"
+)
+
+// The encoder reads the latest target and consumes keyframe requests.
+// Feedback never blocks the RTP writer or the cursor channel.
+type streamOutput struct {
+	kbps   atomic.Int32
+	key    atomic.Bool
+	info   func(mode, string)
+	video  func([]byte, time.Duration) error
+	cursor func(int, int)
+	still  func([]byte)
+	retina bool
+}
+
+const playoutDelayURI = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay"
+
+func newPeer(ip net.IP) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, *webrtc.RTPSender, *webrtc.DataChannel, error) {
+	var engine webrtc.MediaEngine
+	codec := webrtc.RTPCodecCapability{
+		MimeType: webrtc.MimeTypeH264, ClockRate: 90000,
+		SDPFmtpLine:  "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e033",
+		RTCPFeedback: []webrtc.RTCPFeedback{{Type: "ccm", Parameter: "fir"}, {Type: "goog-remb"}},
+	}
+	if err := engine.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: codec, PayloadType: 106}, webrtc.RTPCodecTypeVideo); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if err := engine.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: playoutDelayURI}, webrtc.RTPCodecTypeVideo); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	registry := &interceptor.Registry{}
+	if err := webrtc.RegisterDefaultInterceptors(&engine, registry); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	// Restrict each offer to the interface used for authenticated signaling.
+	var settings webrtc.SettingEngine
+	settings.SetIncludeLoopbackCandidate(ip.IsLoopback())
+	settings.SetIPFilter(func(candidate net.IP) bool { return candidate.Equal(ip) })
+	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	settings.SetLite(true)
+	if err := settings.SetEphemeralUDPPortRange(8485, 8500); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	api := webrtc.NewAPI(webrtc.WithMediaEngine(&engine), webrtc.WithInterceptorRegistry(registry), webrtc.WithSettingEngine(settings))
+	pc, err := api.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	track, err := webrtc.NewTrackLocalStaticRTP(codec, "screen", "desktop")
+	if err != nil {
+		pc.Close()
+		return nil, nil, nil, nil, err
+	}
+	tx, err := pc.AddTransceiverFromTrack(track, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendonly})
+	if err != nil {
+		pc.Close()
+		return nil, nil, nil, nil, err
+	}
+	ordered, retries := false, uint16(0)
+	dc, err := pc.CreateDataChannel("pointer", &webrtc.DataChannelInit{Ordered: &ordered, MaxRetransmits: &retries})
+	if err != nil {
+		pc.Close()
+		return nil, nil, nil, nil, err
+	}
+	return pc, track, tx.Sender(), dc, nil
+}
+
+func negotiate(ctx context.Context, c *websocket.Conn, pc *webrtc.PeerConnection) error {
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		return err
+	}
+	gathered := webrtc.GatheringCompletePromise(pc)
+	if err = pc.SetLocalDescription(offer); err != nil {
+		return err
+	}
+	select {
+	case <-gathered:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(5 * time.Second):
+		return errors.New("ICE gathering timed out")
+	}
+	c.SetWriteDeadline(time.Now().Add(4 * time.Second))
+	if err = c.WriteJSON(pc.LocalDescription()); err != nil {
+		return err
+	}
+	c.SetReadLimit(64 << 10)
+	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var answer webrtc.SessionDescription
+	if err = c.ReadJSON(&answer); err != nil {
+		return err
+	}
+	if answer.Type != webrtc.SDPTypeAnswer {
+		return errors.New("expected WebRTC answer")
+	}
+	return pc.SetRemoteDescription(answer)
+}
+
+func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.Conn, s *session, ip net.IP) error {
+	pc, track, sender, dc, err := newPeer(ip)
+	if err != nil {
+		log.Print(err)
+		return errors.New("Could not initialize WebRTC.")
+	}
+	defer pc.Close()
+	details, err := newDetails(pc)
+	if err != nil {
+		return errors.New("Cannot create desktop detail channel.")
+	}
+	connected := make(chan struct{}, 1)
+	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		switch state {
+		case webrtc.PeerConnectionStateConnected:
+			select {
+			case connected <- struct{}{}:
+			default:
+			}
+		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
+			cancel()
+		}
+	})
+	if err = negotiate(ctx, c, pc); err != nil {
+		log.Print(err)
+		return errors.New("WebRTC negotiation failed. Use a browser with H.264 support.")
+	}
+	// The pairing socket also accepts a live playback preference.
+	extend := func() { c.SetReadDeadline(time.Now().Add(16 * time.Second)) }
+	extend()
+	c.SetPongHandler(func(string) error { extend(); return nil })
+	c.SetReadLimit(128)
+	var cinema atomic.Bool
+	go func() {
+		defer cancel()
+		for {
+			kind, message, err := c.ReadMessage()
+			if err != nil || kind != websocket.TextMessage {
+				return
+			}
+			switch string(message) {
+			case "video":
+				cinema.Store(true)
+			case "desktop":
+				cinema.Store(false)
+			default:
+				return
+			}
+			extend()
+		}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-connected:
+	case <-time.After(10 * time.Second):
+		return errors.New("WebRTC connection timed out. Allow UDP ports 8485–8500 on the host.")
+	}
+
+	go details.run(ctx)
+	defer cancel()
+	out := &streamOutput{still: details.publish, retina: s.retina}
+	out.kbps.Store(initialRate(s.mode))
+	out.info = func(m mode, encoder string) {
+		h.mu.Lock()
+		s.mode = m
+		s.Encoder = encoder
+		h.mu.Unlock()
+	}
+	// Timestamp the current frame, not the previous interval. Desktop capture
+	// may be silent for seconds. Never discard individual predicted frames.
+	// Allow a small playout buffer for Wi-Fi jitter and bursty screen updates.
+	var delayID uint8
+	for _, ext := range sender.GetParameters().HeaderExtensions {
+		if ext.URI == playoutDelayURI {
+			delayID = uint8(ext.ID)
+		}
+	}
+	desktopDelay, _ := (rtp.PlayoutDelayExtension{MinDelay: 2, MaxDelay: 6}).Marshal()
+	videoDelay, _ := (rtp.PlayoutDelayExtension{MinDelay: 6, MaxDelay: 12}).Marshal()
+	packetizer := &codecs.H264Payloader{}
+	seq := rtp.NewRandomSequencer()
+	var first sync.Once
+	started := make(chan struct{})
+	var last uint32
+	out.video = func(frame []byte, pts time.Duration) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		details.publish(nil)
+		delay := desktopDelay
+		if cinema.Load() {
+			delay = videoDelay
+		}
+		stamp := uint32(pts.Microseconds() * 9 / 100)
+		if int32(stamp-last) <= 0 && last != 0 {
+			stamp = last + 1
+		}
+		last = stamp
+		packets := packetizer.Payload(1160, frame)
+		for i, payload := range packets {
+			packet := rtp.Packet{Header: rtp.Header{Version: 2, Marker: i == len(packets)-1, SequenceNumber: seq.NextSequenceNumber(), Timestamp: stamp}, Payload: payload}
+			if delayID != 0 {
+				if err := packet.SetExtension(delayID, delay); err != nil {
+					return err
+				}
+			}
+			if err := track.WriteRTP(&packet); err != nil {
+				return err
+			}
+		}
+		if len(packets) > 0 {
+			first.Do(func() {
+				h.mu.Lock()
+				s.Live = true
+				s.TargetKbps = int(out.kbps.Load())
+				h.mu.Unlock()
+				close(started)
+			})
+		}
+		return nil
+	}
+	var serial atomic.Uint32
+	out.cursor = func(x, y int) {
+		if dc.ReadyState() != webrtc.DataChannelStateOpen || dc.BufferedAmount() > 128 {
+			return
+		}
+		var data [8]byte
+		binary.BigEndian.PutUint32(data[:], serial.Add(1))
+		binary.BigEndian.PutUint16(data[4:], uint16(x))
+		binary.BigEndian.PutUint16(data[6:], uint16(y))
+		_ = dc.Send(data[:])
+	}
+	go out.feedback(sender, func(rate int32) { h.mu.Lock(); s.TargetKbps = int(rate); h.mu.Unlock() })
+	done := make(chan error, 1)
+	requested := s.mode
+	go func() {
+		defer close(done)
+		done <- h.capture(ctx, s.Slot, requested, out)
+	}()
+	defer func() { cancel(); <-done }()
+	ping := time.NewTicker(5 * time.Second)
+	defer ping.Stop()
+	timeout := time.NewTimer(25 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case <-started:
+			timeout.Stop()
+			started = nil
+		case <-ctx.Done():
+			return errors.New("Display disconnected.")
+		case err := <-done:
+			if err != nil && ctx.Err() == nil {
+				log.Printf("Display %d: %v", s.Slot, err)
+				return err
+			}
+			return errors.New("Display disconnected.")
+		case <-timeout.C:
+			return errors.New("No video received. Check the host's display permissions and H.264 encoder.")
+		case <-ping.C:
+			if c.WriteControl(websocket.PingMessage, nil, time.Now().Add(3*time.Second)) != nil {
+				return nil
+			}
+		}
+	}
+}
+
+// Additive increase and multiplicative decrease, in kbit/s. Bound changes
+// per receiver report interval so a burst of RTCP cannot thrash an encoder.
+func initialRate(m mode) int32 { return int32(min(14000, max(4000, m.Width*m.Height/260))) }
+
+type controller struct {
+	target, limit int32
+	changed       time.Time
+	floor         time.Duration
+}
+
+func (b *controller) report(now time.Time, loss uint8, rtt time.Duration, remb int32) int32 {
+	if rtt > 0 && (b.floor == 0 || rtt < b.floor) {
+		b.floor = rtt
+	}
+	if now.Sub(b.changed) < 700*time.Millisecond {
+		return b.target
+	}
+	next := b.target
+	switch {
+	case remb > 0:
+		next = min(b.target, remb)
+	case loss >= 6 || (rtt > 0 && rtt > b.floor+45*time.Millisecond):
+		next = b.target * 3 / 4
+	case loss <= 1 && rtt <= b.floor+20*time.Millisecond:
+		next += max(250, b.limit/30)
+	}
+	next = max(900, min(b.limit, next))
+	if next != b.target {
+		b.changed = now
+		b.target = next
+	}
+	return b.target
+}
+
+func roundTrip(now time.Time, r rtcp.ReceptionReport) time.Duration {
+	if r.LastSenderReport == 0 {
+		return 0
+	}
+	ntp := uint32((now.Unix()+2208988800)<<16) + uint32(int64(now.Nanosecond())*65536/1e9)
+	elapsed := ntp - r.LastSenderReport - r.Delay
+	if elapsed > 10*65536 {
+		return 0
+	}
+	return time.Duration(elapsed) * time.Second / 65536
+}
+
+func (out *streamOutput) feedback(sender *webrtc.RTPSender, update func(int32)) {
+	rate := out.kbps.Load()
+	b := controller{target: rate, limit: rate * 3 / 2}
+	var lastKey time.Time
+	for {
+		packets, _, err := sender.ReadRTCP()
+		if err != nil {
+			return
+		}
+		now := time.Now()
+		for _, packet := range packets {
+			switch r := packet.(type) {
+			case *rtcp.FullIntraRequest, *rtcp.PictureLossIndication:
+				if now.Sub(lastKey) > 300*time.Millisecond {
+					out.key.Store(true)
+					lastKey = now
+				}
+			case *rtcp.ReceiverReport:
+				for _, report := range r.Reports {
+					b.report(now, report.FractionLost, roundTrip(now, report), 0)
+				}
+			case *rtcp.ReceiverEstimatedMaximumBitrate:
+				if r.Bitrate > 0 && r.Bitrate < 1e9 {
+					b.report(now, 0, 0, int32(r.Bitrate/1000))
+				}
+			}
+		}
+		if b.target != rate {
+			rate = b.target
+			out.kbps.Store(rate)
+			update(rate)
+		}
+	}
+}

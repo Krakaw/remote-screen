@@ -1,0 +1,352 @@
+"use strict";
+const $ = selector => document.querySelector(selector);
+const guide = $("dialog");
+$("#guide").onclick = () => guide.showModal();
+$("#close").onclick = () => guide.close();
+
+const setup = {
+  darwin: "On the Mac, allow Screen & System Audio Recording for the host app or terminal in Privacy & Security. Restart it if prompted. Each viewer creates a temporary display.",
+  windows: "Install the full 64-bit GStreamer runtime and Virtual Display Driver (MttVDD). In Virtual Driver Control, add one screen per viewer. In Windows Display settings, extend each screen and select its resolution. Keep the primary display physical.",
+  linux: "Use a GNOME Wayland session with PipeWire and GStreamer, including H.264 plugins. Each viewer creates a temporary display."
+};
+
+function notice(message) {
+  $("#notice").textContent = message;
+  $("#notice").hidden = !message;
+}
+async function state() {
+  const result = await fetch("/mode", {signal: AbortSignal.timeout(5000)});
+  if (!result.ok) throw new Error("Host unavailable");
+  return result.json();
+}
+async function start() {
+  const info = await state();
+  const host = !!info.Code;
+  $("#setup").textContent = setup[info.Platform];
+  if (info.Demo) notice("Test pattern only. No desktop will be created or captured.");
+  else if (host ? !info.Fingerprint : location.protocol !== "https:") notice("Unencrypted pairing. Use only on a trusted network.");
+  if (host) dashboard(info);
+  else viewer(info);
+}
+
+function dashboard(info) {
+  document.title = "Host · Remote Screen";
+  $("#host").hidden = false;
+  const urls = $("#urls");
+  for (const url of info.URLs) urls.add(new Option(url, url));
+  $("#security").hidden = !info.Fingerprint;
+  $("#fingerprint").textContent = info.Fingerprint;
+  $("#platform").textContent = info.Demo ? "" : setup[info.Platform];
+  let code = info.Code;
+  // Fragment keeps the code out of server logs and the Referer header.
+  const link = () => urls.value + "/#" + code;
+  $("#copyURL").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(link());
+      $("#copyURL").textContent = "✓";
+      setTimeout(() => $("#copyURL").innerHTML = '<svg><use href="#copy"/></svg>', 1500);
+    } catch { window.prompt("Copy viewer address", link()); }
+  };
+  $("#rotate").onclick = () => control("rotate");
+  let previous, revision = 0;
+  function render(data) {
+    $("#online").textContent = "Host online";
+    $("#online").classList.remove("off");
+    code = data.Code;
+    $("#code").value = data.Code.slice(0, 4) + " " + data.Code.slice(4);
+    const current = JSON.stringify(data.Displays);
+    if (previous === current) return;
+    previous = current;
+    $("#count").textContent = data.Displays.length;
+    $("#empty").hidden = !!data.Displays.length;
+    $("#displays").replaceChildren();
+    for (const display of data.Displays) {
+      const row = $("#row").content.firstElementChild.cloneNode(true);
+      row.querySelector("strong").textContent = "Display " + display.Slot;
+      const size = display.Live ? display.Width + " × " + display.Height : "Starting…";
+      row.querySelector("p").textContent = display.IP + " · " + size +
+        (display.Live ? " · " + display.Encoder + " · " + (display.TargetKbps/1000).toFixed(1) + " Mbps target" : "");
+      row.querySelector("button").onclick = () => control("disconnect", display.ID);
+      $("#displays").append(row);
+    }
+  }
+  function offline() {
+    $("#online").textContent = "Host offline";
+    $("#online").classList.add("off");
+    $("#code").value = "—";
+    previous = undefined;
+    $("#displays").replaceChildren();
+    $("#count").textContent = "0";
+    $("#empty").hidden = true;
+  }
+  async function refresh() {
+    const ticket = ++revision;
+    try {
+      const data = await state();
+      if (revision === ticket) render(data);
+    } catch { if (revision === ticket) offline(); }
+  }
+  async function control(Action, ID) {
+    try {
+      const response = await fetch("/control", {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({Action, ID})
+      });
+      if (!response.ok) throw new Error();
+      await refresh();
+    } catch { offline(); }
+  }
+  render(info);
+  async function poll() {
+    await refresh();
+    setTimeout(poll, 1400);
+  }
+  setTimeout(poll, 1400);
+}
+
+function viewer(info) {
+  $("#viewer").hidden = false;
+  const pin = $("#pin"), size = $("#size"), connect = $("#connect");
+  const live = $("#live"), video = $("video"), pointer = $("#pointer");
+  let socket, peer, hideTimer, wake, connectionTimer, statsTimer;
+  const playback = $("#playback"), detail = $("#detail");
+  try { if (localStorage.getItem("playback") === "video") playback.value = "video"; } catch {}
+  let detailVersion = 0;
+  function clearDetail() {
+    detailVersion++;
+    detail.hidden = true;
+    detail.removeAttribute("src");
+  }
+  function receiveDetail(pc, channel) {
+    channel.binaryType = "arraybuffer";
+    let remaining = 0, chunks = [];
+    channel.onmessage = async ({data}) => {
+      if (peer !== pc) return;
+      if (typeof data === "string") {
+        clearDetail();
+        chunks = [];
+        const size = Number(data);
+        remaining = Number.isInteger(size) && size > 0 && size <= 4194304 ? size : 0;
+        return;
+      }
+      if (!remaining || !data.byteLength || data.byteLength > remaining) return;
+      chunks.push(data);
+      remaining -= data.byteLength;
+      if (remaining) return;
+      const version = detailVersion;
+      const url = URL.createObjectURL(new Blob(chunks, {type:"image/png"}));
+      chunks = [];
+      detail.src = url;
+      try {
+        await detail.decode();
+        if (peer === pc && version === detailVersion) detail.hidden = false;
+      } catch { /* Motion can cancel an in-progress decode. */ }
+      finally { URL.revokeObjectURL(url); }
+    };
+    channel.onclose = () => { if (peer === pc) clearDetail(); };
+  }
+  function tune(receiver) {
+    const ms = playback.value === "video" ? 75 : 30;
+    try {
+      if ("jitterBufferTarget" in receiver) receiver.jitterBufferTarget = ms;
+      else if ("playoutDelayHint" in receiver) receiver.playoutDelayHint = ms/1000;
+    } catch { /* Browser also receives the negotiated RTP delay hint. */ }
+  }
+  playback.onchange = () => {
+    try { localStorage.setItem("playback",playback.value); } catch {}
+    if (socket?.readyState === WebSocket.OPEN && peer?.localDescription) socket.send(playback.value);
+    peer?.getReceivers().forEach(tune);
+    playback.blur();
+    controls();
+  };
+  $("#resolution").hidden = info.Platform === "windows" && !info.Demo;
+  const match = screen.width + " × " + screen.height;
+  if (Array.from(size.options).some(o => o.value === match)) size.value = match;
+  const physical = Math.round(screen.width * devicePixelRatio) + " × " + Math.round(screen.height * devicePixelRatio);
+  if (info.Platform === "darwin" && !info.Demo && devicePixelRatio >= 2 &&
+      screen.width >= 1280 && Array.from(size.options).some(o => o.value === physical)) {
+    size.value = physical;
+    $("#retina").checked = true;
+  }
+  size.onchange = () => {
+    const width = Number(size.value.split(" × ")[0]);
+    $("#retinaRow").hidden = info.Platform !== "darwin" || info.Demo || width < 2560;
+  };
+  size.onchange();
+  pin.oninput = () => {
+    const digits = pin.value.replace(/\D/g, "").slice(0, 8);
+    pin.value = digits.replace(/^(\d{4})(\d)/, "$1 $2");
+  };
+  pin.value = location.hash.slice(1);
+  pin.oninput();
+  pin.focus();
+
+  async function stayAwake() {
+    if (live.hidden || document.hidden || wake || !navigator.wakeLock) return;
+    try {
+      const lock = await navigator.wakeLock.request("screen");
+      if (live.hidden) return lock.release();
+      wake = lock;
+      lock.onrelease = () => { if (wake === lock) wake = null; };
+    } catch { /* Screen wake lock is optional. */ }
+  }
+  document.addEventListener("visibilitychange", stayAwake);
+  function controls() {
+    live.classList.remove("quiet");
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => live.classList.add("quiet"), 2500);
+  }
+  live.onpointermove = live.onpointerdown = controls;
+  function end(message) {
+    const old = socket;
+    socket = null;
+    old?.close();
+    clearTimeout(connectionTimer);
+    clearTimeout(hideTimer);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    wake?.release();
+    wake = null;
+    live.hidden = true;
+    clearDetail();
+    clearInterval(statsTimer);
+    window.onresize = null;
+    peer?.close();
+    peer = null;
+    video.onplaying = null;
+    video.srcObject = null;
+    pointer.setAttribute("hidden", "");
+    connect.disabled = pin.disabled = size.disabled = false;
+    connect.innerHTML = 'Connect display <span aria-hidden="true">→</span>';
+    $("#feedback").hidden = !message;
+    $("#feedback").textContent = message;
+    pin.focus();
+    pin.select();
+  }
+
+  async function fullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await live.requestFullscreen();
+      $("#fullscreen").blur();
+      controls();
+    } catch { $("#stats").textContent = "Use browser full screen"; }
+  }
+  $("#fullscreen").onclick = fullscreen;
+  document.onfullscreenchange = () => {
+    $("#fullscreen span").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+  };
+  document.onkeydown = e => {
+    if (!live.hidden && e.key.toLowerCase() === "f" && !e.metaKey && !e.ctrlKey && !e.altKey) fullscreen();
+  };
+  $("#leave").onclick = () => end("");
+  window.addEventListener("pagehide", () => { if (socket) end(""); });
+
+  $("form").onsubmit = event => {
+    event.preventDefault();
+    if (socket) return;
+    const [Width, Height] = size.value.split(" × ").map(Number);
+    const Code = pin.value.replace(" ", "");
+    $("#feedback").hidden = true;
+    connect.disabled = pin.disabled = size.disabled = true;
+    connect.textContent = "Connecting…";
+    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/stream");
+    socket = ws;
+    connectionTimer = setTimeout(() => end("Connection timed out. Check the host."), 35000);
+    const Retina = !$("#retinaRow").hidden && $("#retina").checked;
+    ws.onopen = () => ws.send(JSON.stringify({Code, Width, Height, Retina}));
+    ws.onclose = () => { if (socket === ws) end("Connection closed. Check the host and try again."); };
+    if (!window.RTCPeerConnection) return end("This browser does not support WebRTC.");
+    ws.onmessage = async ({data}) => {
+      if (socket !== ws) return;
+      const offer = JSON.parse(data);
+      if (offer.error) return end(offer.error);
+      if (offer.type !== "offer" || peer) return;
+      try {
+        const pc = new RTCPeerConnection({iceServers:[]});
+        peer = pc;
+        pc.onconnectionstatechange = () => {
+          if (peer === pc && pc.connectionState === "failed") end("WebRTC failed. Allow UDP ports 8485–8500 on the host.");
+        };
+        let lastSerial, x = -1, y = -1;
+        function position() {
+          if (peer !== pc || !video.videoWidth || live.hidden) return;
+          const hidden = x < 0 || y < 0 || x >= video.videoWidth || y >= video.videoHeight;
+          pointer.toggleAttribute("hidden", hidden);
+          if (hidden) return;
+          const w = video.clientWidth, h = video.clientHeight;
+          const scale = Math.min(w/video.videoWidth, h/video.videoHeight);
+          const left = (w - video.videoWidth*scale)/2 + x*scale;
+          const top = (h - video.videoHeight*scale)/2 + y*scale;
+          pointer.style.transform = `translate3d(${left}px,${top}px,0)`;
+        }
+        window.onresize = position;
+        pc.ondatachannel = ({channel}) => {
+          if (channel.label === "detail") return receiveDetail(pc, channel);
+          if (channel.label !== "pointer") return;
+          channel.binaryType = "arraybuffer";
+          channel.onmessage = event => {
+            if (peer !== pc || event.data.byteLength !== 8) return;
+            const buf = new DataView(event.data), serial = buf.getUint32(0);
+            if (lastSerial !== undefined && ((serial - lastSerial)|0) <= 0) return;
+            lastSerial = serial;
+            x = buf.getInt16(4);
+            y = buf.getInt16(6);
+            position();
+          };
+        };
+        pc.ontrack = ({track, receiver}) => {
+          if (peer !== pc || track.kind !== "video") return;
+          tune(receiver);
+          video.onplaying = () => {
+            if (peer !== pc || !live.hidden) return;
+            clearTimeout(connectionTimer);
+            const dimensions = video.videoWidth + " × " + video.videoHeight;
+            $("#stats").textContent = dimensions;
+            live.hidden = false;
+            position();
+            stayAwake();
+            controls();
+            let prev, presented, lastCount;
+            const frame = (_, meta) => {
+              if (peer !== pc) return;
+              presented = meta.presentedFrames;
+              if (detail.hasAttribute("src")) clearDetail();
+              video.requestVideoFrameCallback(frame);
+            };
+            video.requestVideoFrameCallback?.(frame);
+            statsTimer = setInterval(async () => {
+              if (peer !== pc) return;
+              const stats = await receiver.getStats().catch(() => null);
+              stats?.forEach(r => {
+                if (peer !== pc || r.type !== "inbound-rtp" || r.kind !== "video") return;
+                if (prev && r.timestamp > prev.timestamp) {
+                  const dt = r.timestamp-prev.timestamp;
+                  const count = presented ?? r.framesDecoded;
+                  const fps = Math.round(Math.max(0,count-lastCount)*1000/dt);
+                  const rate = ((r.bytesReceived-prev.bytesReceived)*8/dt/1000).toFixed(1);
+                  $("#stats").textContent = dimensions + (detail.hidden ? " · " + fps + " fps · " + rate + " Mbps" : " · Lossless still");
+                }
+                prev = r;
+                lastCount = presented ?? r.framesDecoded;
+              });
+            }, 1000);
+          };
+          video.srcObject = new MediaStream([track]);
+          video.play().catch(() => {if (peer === pc) end("Allow video playback in your browser.");});
+        };
+        await pc.setRemoteDescription(offer);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        // The host is ICE Lite. This browser checks the host candidates
+        // directly. No external STUN or TURN service is needed.
+        if (socket === ws) {
+          ws.send(JSON.stringify(answer));
+          if (playback.value === "video") ws.send("video");
+        }
+      } catch (err) {
+        console.error(err);
+        if (socket === ws) end("Negotiation failed. Use a browser with WebRTC and H.264 support.");
+      }
+    };
+  };
+}
+start().catch(() => notice("Cannot reach the host. Check the address and reload."));

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Remote Screen</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<svg hidden xmlns="http://www.w3.org/2000/svg">
+ <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M12 17v4m-4 0h8"/></symbol>
+ <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></symbol>
+ <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 11a9 9 0 0 0-16-5L3 9m0-6v6h6M3 13a9 9 0 0 0 16 5l2-3m0 6v-6h-6"/></symbol>
+ <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 5 2.2c-1.5 1-2 1.5-2 2.6M12 17h.01"/></symbol>
+ <symbol id="expand" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5"/></symbol>
+</svg>
+<header>
+ <div class="brand"><img src="icon.svg" alt="">Remote Screen</div>
+ <button id="guide" class="bare"><svg><use href="#help"/></svg>Setup guide</button>
+</header>
+<main>
+ <p id="notice" hidden role="status"></p>
+ <section id="host" hidden>
+  <div class="panel">
+   <div class="pair">
+    <span class="status" id="online">Host online</span>
+    <h1>Extend your desktop</h1>
+    <p>Open this address on another computer on the same network, then enter the pairing code.</p>
+    <label for="urls">Viewer address</label>
+    <div class="field">
+     <select id="urls" aria-label="Viewer address"></select>
+     <button id="copyURL" class="square" title="Copy link with pairing code" aria-label="Copy link with pairing code"><svg><use href="#copy"/></svg></button>
+    </div>
+    <label for="code">Pairing code</label>
+    <div class="field">
+     <output id="code"></output>
+     <button id="rotate" class="square" title="Generate a new code" aria-label="Generate a new code"><svg><use href="#refresh"/></svg></button>
+    </div>
+   </div>
+   <div class="art"><img src="landscape.svg" alt="An extended landscape across a monitor and a laptop"></div>
+  </div>
+  <h2>Connected displays <span id="count">0</span></h2>
+  <div id="displays"></div>
+  <template id="row"><div class="row">
+   <svg><use href="#monitor"/></svg>
+   <div><strong></strong><p></p></div>
+   <button>Disconnect</button>
+  </div></template>
+  <div id="empty" class="row"><svg><use href="#monitor"/></svg><div><strong>Waiting for a display</strong><p>New connections will appear here.</p></div></div>
+  <p id="platform"></p>
+  <details id="security"><summary>Verify the host certificate</summary>
+   <p>Compare this SHA-256 fingerprint with the certificate in the other computer’s browser before pairing.</p><code id="fingerprint"></code>
+  </details>
+ </section>
+ <section id="viewer" hidden>
+  <div class="art"><img src="landscape.svg" alt=""></div>
+  <form>
+   <h1>Connect a display</h1>
+   <p>Use this computer as an extra monitor.</p>
+   <label for="pin">Pairing code</label>
+   <input id="pin" required type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="0000 0000" pattern="[0-9]{4} [0-9]{4}" title="Enter the eight digits from the host">
+   <div id="resolution">
+    <label for="size">Display resolution</label>
+    <select id="size">
+     <option>1280 × 720</option><option>1440 × 900</option><option>1600 × 900</option>
+     <option selected>1920 × 1080</option><option>1920 × 1200</option><option>2560 × 1440</option>
+     <option>2560 × 1600</option><option>1080 × 1920</option>
+    </select>
+   </div>
+   <label hidden id="retinaRow"><input type="checkbox" id="retina"> Larger Mac text and controls (2×)</label>
+   <button class="primary" id="connect">Connect display <span aria-hidden="true">→</span></button>
+   <p id="feedback" role="alert" hidden></p>
+  </form>
+ </section>
+</main>
+<dialog>
+ <button class="square" id="close" aria-label="Close">×</button>
+ <h2>Setup guide</h2>
+ <h3>1. Start the host</h3>
+ <p id="setup"></p>
+ <h3>2. Pair each display</h3>
+ <p>Use the viewer address on the other computer. If a certificate warning appears, compare its SHA-256 fingerprint with the one on the host before proceeding. Enter the host’s pairing code. Keep the code private.</p>
+ <h3>3. Arrange your desktop</h3>
+ <p>In the host’s display settings, place each new screen where it sits on your desk. Drag a window across the edge using the host’s mouse. On the viewer, press F for full screen or move the pointer for controls.</p>
+</dialog>
+<div id="live" hidden>
+ <video autoplay muted playsinline disablepictureinpicture></video>
+ <img id="detail" alt="" hidden>
+ <svg id="pointer" hidden viewBox="0 0 20 26" aria-hidden="true">
+  <path d="M1 1v21l5.5-5 4 8 4-2-4-8H18Z"/>
+ </svg>
+ <div id="tools">
+  <span id="stats"></span>
+  <select id="playback" aria-label="Playback mode" title="Video adds buffering for smoother playback on Wi-Fi">
+   <option value="desktop">Desktop</option>
+   <option value="video">Smooth video</option>
+  </select>
+  <button id="fullscreen"><svg><use href="#expand"/></svg><span>Full screen</span></button>
+  <button id="leave">Disconnect</button>
+ </div>
+</div>
+</body>
+</html>
