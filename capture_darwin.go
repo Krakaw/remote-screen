@@ -26,7 +26,8 @@ import (
 )
 
 func init() {
-	if len(os.Args) > 1 && os.Args[1] == "--display-child" {
+	// Both AppKit and the isolated display helper need the main thread.
+	if bundledApp || (len(os.Args) > 1 && os.Args[1] == "--display-child") {
 		runtime.LockOSThread()
 	}
 }
@@ -128,7 +129,7 @@ func macCapture(ctx context.Context, slot int, m mode, out *streamOutput, demo s
 	if waitErr != nil && !errors.Is(waitErr, context.Canceled) {
 		log.Print(waitErr)
 	}
-	return errors.New("Mac capture stopped. Check Screen Recording permission, mirroring, and the host terminal for encoder errors.")
+	return errors.New("Mac capture stopped. Check Screen Recording permission and display mirroring on the host.")
 }
 
 // A complete access unit has one timestamp. Cursor events share the local

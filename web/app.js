@@ -176,9 +176,31 @@ function viewer(info) {
     const digits = pin.value.replace(/\D/g, "").slice(0, 8);
     pin.value = digits.replace(/^(\d{4})(\d)/, "$1 $2");
   };
-  pin.value = location.hash.slice(1);
+  // Each viewer origin has its own code. A fresh pairing link takes priority.
+  const forget = $("#forget");
+  let savedCode = "";
+  try { savedCode = localStorage.getItem("pairingCode") || ""; } catch {}
+  if (!/^\d{8}$/.test(savedCode)) savedCode = "";
+  const linkedCode = location.hash.slice(1);
+  pin.value = /^\d{8}$/.test(linkedCode) ? linkedCode : savedCode;
   pin.oninput();
-  pin.focus();
+  forget.hidden = !savedCode;
+  function remember(code) {
+    savedCode = code;
+    forget.hidden = !code;
+    try {
+      if (code) localStorage.setItem("pairingCode", code);
+      else localStorage.removeItem("pairingCode");
+    } catch { /* The current tab still retains the code without storage. */ }
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  }
+  forget.onclick = () => {
+    remember("");
+    pin.value = "";
+    $("#feedback").hidden = true;
+    pin.focus();
+  };
+  (pin.value ? connect : pin).focus();
 
   async function stayAwake() {
     if (live.hidden || document.hidden || wake || !navigator.wakeLock) return;
@@ -214,12 +236,15 @@ function viewer(info) {
     video.onplaying = null;
     video.srcObject = null;
     pointer.setAttribute("hidden", "");
-    connect.disabled = pin.disabled = size.disabled = false;
+    connect.disabled = pin.disabled = size.disabled = forget.disabled = false;
     connect.innerHTML = 'Connect display <span aria-hidden="true">→</span>';
     $("#feedback").hidden = !message;
     $("#feedback").textContent = message;
-    pin.focus();
-    pin.select();
+    if (pin.value.replace(" ", "") === savedCode) connect.focus();
+    else {
+      pin.focus();
+      pin.select();
+    }
   }
 
   async function fullscreen() {
@@ -246,7 +271,7 @@ function viewer(info) {
     const [Width, Height] = size.value.split(" × ").map(Number);
     const Code = pin.value.replace(" ", "");
     $("#feedback").hidden = true;
-    connect.disabled = pin.disabled = size.disabled = true;
+    connect.disabled = pin.disabled = size.disabled = forget.disabled = true;
     connect.textContent = "Connecting…";
     const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/stream");
     socket = ws;
@@ -258,8 +283,13 @@ function viewer(info) {
     ws.onmessage = async ({data}) => {
       if (socket !== ws) return;
       const offer = JSON.parse(data);
-      if (offer.error) return end(offer.error);
+      if (offer.error) {
+        if (offer.invalidCode && Code === savedCode) remember("");
+        return end(offer.error);
+      }
       if (offer.type !== "offer" || peer) return;
+      // The host only sends an offer after accepting the pairing code.
+      remember(Code);
       try {
         const pc = new RTCPeerConnection({iceServers:[]});
         peer = pc;

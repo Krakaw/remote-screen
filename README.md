@@ -15,19 +15,23 @@ Use up to four other computers as independent monitors on a trusted local networ
 ## Start here
 
 1. Follow the setup for your **primary computer** below. No driver or app is needed on any viewer.
-2. Launch the host. Leave its terminal window open. The host dashboard opens in your browser. You can reopen it using the **Host controls** URL in the terminal.
+2. Open **Remote Screen.app** on macOS. The dashboard opens in its own window. With the command-line host on any platform, leave the terminal open and use the **Host controls** URL to reopen the dashboard in your browser.
 3. On the other computer, open the dashboard's **Viewer address**. Pick the host's Wi-Fi or Ethernet IP if several addresses appear. The 127.0.0.1 address only works on the host itself.
 4. The default HTTPS certificate is generated locally each launch. If the browser warns about it, inspect the certificate and compare its SHA-256 fingerprint with **Verify the host certificate** on the primary computer before proceeding. If your browser doesn't allow an exception, use a trusted certificate with the flags below.
 5. Enter the eight-digit pairing code and connect. Repeat on each additional computer. Press **F** in the viewer for full screen. Move the viewer's pointer to show the controls.
 6. In the host's display settings, arrange the monitors to match your desk. Drag windows over the corresponding edge with the **host's mouse**.
 
-Use **Disconnect** at either end to stop a stream. Closing a viewer tab also releases its slot. Press **Ctrl+C** in the host terminal to shut down all streams. Closing the dashboard alone leaves the host running.
+Use **Disconnect** at either end to stop a stream. Closing a viewer tab also releases its slot. The viewer remembers the last accepted code in browser storage for that host address. Choose **Connect display** to reconnect, or **Forget code** to clear it on a shared computer. If browser storage is blocked, the code stays in the current tab only. Restarting the host or generating a new code invalidates the previous one.
+
+Closing the dashboard leaves the host running. To shut down all streams, choose **Quit Remote Screen** from the Mac menu bar or press **Ctrl+C** in the host terminal.
 
 ## Host setup
 
 ### macOS 13 or later
 
-Run `./dist/remote-screen-macos` from this repository or `./remote-screen-macos` from the extracted package. The universal build includes Apple silicon and Intel. It is locally signed and hasn't been notarized. You can also build from source below.
+Build with `./macos/build.sh` or use a packaged **Remote Screen.app**. Stop any existing command-line host first. Open the app from `dist` or drag it to Applications. The universal build includes Apple silicon and Intel. It is locally signed by default and hasn't been notarized.
+
+Click the display icon in the menu bar to see the number of connected displays, reopen the dashboard, copy the current pairing code, open Display Settings, or quit. The app runs without a Dock icon or terminal.
 
 When macOS asks, grant Screen Recording permission to the launching app or terminal under **System Settings → Privacy & Security**. Restart the host if requested. Allow local network access if prompted. Each viewer gets a temporary display. Choose a resolution on the viewer before connecting. Use **System Settings → Displays → Arrange** to place it. Turn mirroring off.
 
@@ -76,8 +80,17 @@ go test ./...
 go vet ./...
 ```
 
-Use `go test -race ./...` where supported. Run `./remote-screen` on macOS or Linux and `.\remote-screen.exe` on Windows. For a local-only smoke test, add `-listen 127.0.0.1:8484 -test-pattern`.
+On macOS, build and open the menu bar app with
 
-The automated tests cover pairing boundaries, actual WebRTC transport, independent cursor messages, still image replacement and cancellation, keyframe requests, bitrate backoff and recovery, slot reuse, and shutdown. On Windows and Linux set `TEST_GST=1` to include a GStreamer encoding smoke test. On macOS with GStreamer.framework installed, run `TEST_GST=1 go test -tags gsttest ./...` to also exercise that pipeline.
+```sh
+./macos/build.sh
+open "dist/Remote Screen.app"
+```
+
+For a local-only test of the app, quit it and run `open "dist/Remote Screen.app" --args -listen 127.0.0.1:8484 -test-pattern`. Add `-no-open` to start with only the menu bar icon.
+
+Use `go test -race ./...` where supported. Run the command-line build with `./remote-screen` on macOS or Linux and `.\remote-screen.exe` on Windows. For a local-only smoke test, add `-listen 127.0.0.1:8484 -test-pattern`.
+
+Run `node --test test/viewer.test.js` with Node.js 18 or later to check viewer pairing, reconnecting, and forgetting a code. The Go tests cover pairing boundaries, actual WebRTC transport, independent cursor messages, still image replacement and cancellation, keyframe requests, bitrate backoff and recovery, slot reuse, and shutdown. On Windows and Linux set `TEST_GST=1` to include a GStreamer encoding smoke test. On macOS with GStreamer.framework installed, run `TEST_GST=1 go test -tags gsttest ./...` to also exercise that pipeline.
 
 Verification used a Mac with Chrome viewers on the same machine, including a 2560 × 1600 virtual monitor, independent live windows, full screen and disconnects. Windows and Linux binaries were cross-compiled. Native Windows and Linux capture, their hardware encoder paths and a multi-computer network session still need on-device validation.

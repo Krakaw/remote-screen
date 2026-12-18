@@ -12,6 +12,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -42,6 +43,13 @@ func main() {
 	if captureChild() {
 		return
 	}
+	if err := run(); err != nil {
+		showStartupError(err)
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	addr := flag.String("listen", "0.0.0.0:8484", "viewer IPv4 address and port")
 	plain := flag.Bool("http", false, "use unencrypted HTTP (trusted networks only)")
 	cert := flag.String("cert", "", "PEM certificate for HTTPS")
@@ -50,16 +58,21 @@ func main() {
 	demo := flag.Bool("test-pattern", false, "test streaming without creating or reading any displays")
 	flag.Parse()
 	if (*cert == "") != (*key == "") || (*plain && *cert != "") {
-		log.Fatal("Supply both -cert and -key for HTTPS, or neither")
+		return fmt.Errorf("supply both -cert and -key for HTTPS, or neither")
 	}
 	public, err := net.Listen("tcp4", *addr)
 	if err != nil {
-		log.Fatal(err)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return fmt.Errorf("the viewer address %s is already in use. Stop the other host before starting Remote Screen", *addr)
+		}
+		return fmt.Errorf("cannot start viewer listener: %w", err)
 	}
+	defer public.Close()
 	local, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		log.Fatal(err)
+		return fmt.Errorf("cannot start host controls: %w", err)
 	}
+	defer local.Close()
 	cfg := settings{Platform: runtime.GOOS, Demo: *demo}
 	source := capture
 	if *demo {
@@ -72,7 +85,7 @@ func main() {
 		scheme = "https"
 		pair, err := certificate(*cert, *key, ips)
 		if err != nil {
-			log.Fatal(err)
+			return fmt.Errorf("cannot set up HTTPS: %w", err)
 		}
 		fingerprint := sha256.Sum256(pair.Certificate[0])
 		cfg.Fingerprint = strings.ToUpper(hex.EncodeToString(fingerprint[:]))
@@ -97,7 +110,6 @@ func main() {
 	}
 	fmt.Println("Press Ctrl+C to stop.")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	for listener, handler := range map[net.Listener]http.Handler{local: h.dashboard(local.Addr().String()), public: h.viewer()} {
 		server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 		go func() {
@@ -107,7 +119,14 @@ func main() {
 			}
 		}()
 	}
-	if !*noOpen {
+	runUI(ctx, h, dashboard, !*noOpen)
+	stop()
+	h.shutdown()
+	return nil
+}
+
+func runConsole(ctx context.Context, dashboard string, show bool) {
+	if show {
 		var cmd *exec.Cmd
 		switch runtime.GOOS {
 		case "darwin":
@@ -124,9 +143,6 @@ func main() {
 		}()
 	}
 	<-ctx.Done()
-	local.Close()
-	public.Close()
-	h.shutdown()
 }
 
 func addresses(bind net.IP) []net.IP {

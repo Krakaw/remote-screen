@@ -60,7 +60,10 @@
   <form>
    <h1>Connect a display</h1>
    <p>Use this computer as an extra monitor.</p>
-   <label for="pin">Pairing code</label>
+   <div class="pin-label">
+    <label for="pin">Pairing code</label>
+    <button type="button" id="forget" hidden>Forget code</button>
+   </div>
    <input id="pin" required type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="0000 0000" pattern="[0-9]{4} [0-9]{4}" title="Enter the eight digits from the host">
    <div id="resolution">
     <label for="size">Display resolution</label>

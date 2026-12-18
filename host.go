@@ -18,6 +18,8 @@ import (
 
 const maxDisplays = 4
 
+var errInvalidCode = errors.New("Incorrect code. Check the eight digits on the host.")
+
 type mode struct{ Width, Height int }
 
 var modes = []mode{{1280, 720}, {1440, 900}, {1600, 900}, {1920, 1080}, {1920, 1200}, {2560, 1440}, {2560, 1600}, {1080, 1920}}
@@ -104,7 +106,7 @@ func (h *host) join(req request, ip string,
 	}
 	if subtle.ConstantTimeCompare([]byte(req.Code), []byte(h.code)) != 1 {
 		h.failures++
-		return nil, errors.New("Incorrect code. Check the eight digits on the host.")
+		return nil, errInvalidCode
 	}
 	valid := false
 	for _, m := range modes {
@@ -182,6 +184,10 @@ func (h *host) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		c.SetWriteDeadline(time.Now().Add(time.Second))
-		c.WriteJSON(map[string]string{"error": err.Error()})
+		message := map[string]any{"error": err.Error()}
+		if errors.Is(err, errInvalidCode) {
+			message["invalidCode"] = true
+		}
+		c.WriteJSON(message)
 	}
 }
