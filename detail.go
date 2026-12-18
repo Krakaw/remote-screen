@@ -9,7 +9,7 @@ import (
 )
 
 // A reliable, ordered channel carries one lossless still after the screen
-// settles. A new video frame invalidates pending transfers immediately.
+// settles. Changed screen content invalidates pending transfers immediately.
 // Keep only a few chunks in SCTP so cursor traffic doesn't wait behind a PNG.
 type detailSender struct {
 	channel *webrtc.DataChannel

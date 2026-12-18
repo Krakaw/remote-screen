@@ -116,7 +116,11 @@ func gstStream(ctx context.Context, m mode, out *streamOutput, source gstSource)
 		if name == "x264enc" {
 			raw = "I420"
 		}
-		launch := source.pipeline + " ! queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0 ! videoconvert ! video/x-raw,format=" + raw +
+		pipeline := source.pipeline
+		if out.tile != nil && m.Width*m.Height <= 16777216 {
+			pipeline += " ! tee name=detailtee detailtee. ! queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0 ! videoconvert ! video/x-raw,format=BGRA ! appsink name=regions drop=true max-buffers=1 async=false sync=false detailtee."
+		}
+		launch := pipeline + " ! queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0 ! videoconvert ! video/x-raw,format=" + raw +
 			" ! " + encoder + " name=enc bitrate=" + strconv.Itoa(int(out.kbps.Load())) +
 			" ! video/x-h264,profile=constrained-baseline ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! appsink name=video sync=false max-buffers=2"
 		started, err := g.play(ctx, launch, source, name, m, out)
@@ -169,6 +173,15 @@ func (g *gstAPI) play(ctx context.Context, launch string, source gstSource, name
 		go func() { defer close(done); g.readPointer(sub, cursor, out) }()
 		defer func() { stop(); <-done }()
 	}
+	if out.tile != nil {
+		if raw := g.byName(pipe, "regions"); raw != 0 {
+			defer g.unref(raw)
+			sub, stop := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() { defer close(done); g.readRegions(sub, raw, m, source.validate, out.tile) }()
+			defer func() { stop(); <-done }()
+		}
+	}
 	start := time.Now()
 	rate := int32(0)
 	live := false
@@ -217,6 +230,38 @@ func (g *gstAPI) play(ctx context.Context, launch string, source gstSource, name
 		}
 	}
 	return live, ctx.Err()
+}
+
+// Only read the newest raw sample. The separate leaky branch keeps PNG
+// compression and raw frame copies off the video and cursor pipelines.
+func (g *gstAPI) readRegions(ctx context.Context, sink uintptr, m mode, validate func() bool, emit func(int, []byte)) {
+	regions := newRegions(m, emit)
+	worker, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); regions.run(worker) }()
+	defer func() { stop(); <-done; regions.scan(nil, 0, time.Now()) }()
+	frame := make([]byte, m.Width*m.Height*4)
+	tick := time.NewTicker(time.Second / 24)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-tick.C:
+			sample := g.pull(sink, 0)
+			if sample == 0 {
+				continue
+			}
+			buf := g.buffer(sample)
+			size := uintptr(len(frame))
+			ok := g.size(buf) == size && g.extract(buf, 0, frame, size) == size
+			g.miniUnref(sample)
+			if !ok || (validate != nil && !validate()) {
+				return
+			}
+			regions.scan(frame, m.Width*4, now)
+		}
+	}
 }
 
 func (g *gstAPI) readPointer(ctx context.Context, sink uintptr, out *streamOutput) {

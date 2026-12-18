@@ -1,6 +1,6 @@
 "use strict";
 const $ = selector => document.querySelector(selector);
-const guide = $("dialog");
+const guide = $("#setupDialog");
 $("#guide").onclick = () => guide.showModal();
 $("#close").onclick = () => guide.close();
 
@@ -22,6 +22,8 @@ async function state() {
 async function start() {
   const info = await state();
   const host = !!info.Code;
+  // Downloads are optional and must never delay pairing.
+  setupDownloads().catch(() => {});
   $("#setup").textContent = setup[info.Platform];
   if (info.Demo) notice("Test pattern only. No desktop will be created or captured.");
   else if (host ? !info.Fingerprint : location.protocol !== "https:") notice("Unencrypted pairing. Use only on a trusted network.");
@@ -109,18 +111,53 @@ function viewer(info) {
   const live = $("#live"), video = $("video"), pointer = $("#pointer");
   let socket, peer, hideTimer, wake, connectionTimer, statsTimer;
   const playback = $("#playback"), detail = $("#detail");
-  try { if (localStorage.getItem("playback") === "video") playback.value = "video"; } catch {}
-  let detailVersion = 0;
+  const regions = new RegionLayer($("#regions"));
+  const supportsRegions = !!regions.ctx && typeof createImageBitmap === "function";
+  let policy = new PlaybackPolicy();
+  try {
+    const pref = localStorage.getItem("playback");
+    if (["video", "desktop", "auto"].includes(pref)) playback.value = pref;
+  } catch {}
+  function diagnostics(show) {
+    $("#diagnostics").hidden = !show;
+    $("#showStats").setAttribute("aria-expanded", String(show));
+    $("#showStats").blur();
+    controls();
+  }
+  $("#showStats").onclick = () => diagnostics($("#diagnostics").hidden);
+  $("#hideStats").onclick = () => diagnostics(false);
+  function metrics(r, sample, rtt, receiveDelay) {
+    const ms = n => Number.isFinite(n) && n >= 0 ? Math.round(n) + " ms" : "—";
+    $("#modeValue").textContent = (playback.value === "auto" ? "Auto · " : "") + (useVideo() ? "Video" : "Desktop");
+    $("#resValue").textContent = video.videoWidth + " × " + video.videoHeight;
+    $("#fpsValue").textContent = sample.fps + " fps";
+    $("#rateValue").textContent = sample.rate.toFixed(2) + " Mbps";
+    $("#rttValue").textContent = ms(rtt);
+    $("#jitterValue").textContent = ms(r.jitter*1000);
+    $("#bufferValue").textContent = ms(sample.buffer);
+    $("#delayValue").textContent = ms(receiveDelay);
+    $("#lossValue").textContent = Number.isFinite(sample.loss) ? sample.loss.toFixed(2) + "%" : "—";
+    $("#dropsValue").textContent = r.framesDropped ?? "—";
+    $("#tilesValue").textContent = regions.total ? regions.visible.size + " / " + regions.total : "—";
+  }
+  let detailVersion = 0, lastDetailFrame;
   function clearDetail() {
     detailVersion++;
+    lastDetailFrame = undefined;
     detail.hidden = true;
     detail.removeAttribute("src");
   }
   function receiveDetail(pc, channel) {
     channel.binaryType = "arraybuffer";
-    let remaining = 0, chunks = [];
+    let remaining = 0, chunks = [], tiled = false;
     channel.onmessage = async ({data}) => {
       if (peer !== pc) return;
+      if (typeof data === "string" && data.startsWith("tile ")) tiled = true;
+      if (tiled) {
+        if (typeof data === "string") regions.header(data);
+        else await regions.chunk(data);
+        return;
+      }
       if (typeof data === "string") {
         clearDetail();
         chunks = [];
@@ -142,19 +179,25 @@ function viewer(info) {
       } catch { /* Motion can cancel an in-progress decode. */ }
       finally { URL.revokeObjectURL(url); }
     };
-    channel.onclose = () => { if (peer === pc) clearDetail(); };
+    channel.onclose = () => { if (peer === pc) { clearDetail(); regions.clear(); } };
+  }
+  function useVideo() {
+    return playback.value === "video" || (playback.value === "auto" && policy.video);
   }
   function tune(receiver) {
-    const ms = playback.value === "video" ? 75 : 30;
+    const ms = useVideo() ? 75 : 30;
     try {
       if ("jitterBufferTarget" in receiver) receiver.jitterBufferTarget = ms;
       else if ("playoutDelayHint" in receiver) receiver.playoutDelayHint = ms/1000;
     } catch { /* Browser also receives the negotiated RTP delay hint. */ }
   }
+  function applyPlayback() {
+    if (socket?.readyState === WebSocket.OPEN && peer?.localDescription) socket.send(useVideo() ? "video" : "desktop");
+    peer?.getReceivers().forEach(tune);
+  }
   playback.onchange = () => {
     try { localStorage.setItem("playback",playback.value); } catch {}
-    if (socket?.readyState === WebSocket.OPEN && peer?.localDescription) socket.send(playback.value);
-    peer?.getReceivers().forEach(tune);
+    applyPlayback();
     playback.blur();
     controls();
   };
@@ -229,6 +272,11 @@ function viewer(info) {
     wake = null;
     live.hidden = true;
     clearDetail();
+    regions.clear();
+    policy = new PlaybackPolicy();
+    $("#diagnostics").hidden = true;
+    $("#showStats").setAttribute("aria-expanded","false");
+    for (const row of document.querySelectorAll("#diagnostics dd")) row.textContent = "—";
     clearInterval(statsTimer);
     window.onresize = null;
     peer?.close();
@@ -260,7 +308,9 @@ function viewer(info) {
     $("#fullscreen span").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
   };
   document.onkeydown = e => {
-    if (!live.hidden && e.key.toLowerCase() === "f" && !e.metaKey && !e.ctrlKey && !e.altKey) fullscreen();
+    if (live.hidden || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key.toLowerCase() === "f") fullscreen();
+    if (e.key.toLowerCase() === "d") diagnostics($("#diagnostics").hidden);
   };
   $("#leave").onclick = () => end("");
   window.addEventListener("pagehide", () => { if (socket) end(""); });
@@ -277,7 +327,7 @@ function viewer(info) {
     socket = ws;
     connectionTimer = setTimeout(() => end("Connection timed out. Check the host."), 35000);
     const Retina = !$("#retinaRow").hidden && $("#retina").checked;
-    ws.onopen = () => ws.send(JSON.stringify({Code, Width, Height, Retina}));
+    ws.onopen = () => ws.send(JSON.stringify({Code, Width, Height, Retina, Regions:supportsRegions}));
     ws.onclose = () => { if (socket === ws) end("Connection closed. Check the host and try again."); };
     if (!window.RTCPeerConnection) return end("This browser does not support WebRTC.");
     ws.onmessage = async ({data}) => {
@@ -335,30 +385,45 @@ function viewer(info) {
             position();
             stayAwake();
             controls();
-            let prev, presented, lastCount;
-            const frame = (_, meta) => {
+            if (supportsRegions) regions.size(video.videoWidth, video.videoHeight);
+            let prev, presented, lastCount, receiveDelay, lastFrame, polling = false;
+            const frame = (now, meta) => {
               if (peer !== pc) return;
               presented = meta.presentedFrames;
-              if (detail.hasAttribute("src")) clearDetail();
+              lastFrame = now;
+              receiveDelay = meta.expectedDisplayTime - meta.receiveTime;
+              // The ordered detail channel clears on motion. If it stalls,
+              // fall back to live video on consecutive frames, while allowing
+              // isolated decoder refreshes to leave the still in place.
+              if (detail.hasAttribute("src")) {
+                if (now - lastDetailFrame < 500) clearDetail();
+                else lastDetailFrame = now;
+              }
               video.requestVideoFrameCallback(frame);
             };
             video.requestVideoFrameCallback?.(frame);
             statsTimer = setInterval(async () => {
-              if (peer !== pc) return;
-              const stats = await receiver.getStats().catch(() => null);
-              stats?.forEach(r => {
-                if (peer !== pc || r.type !== "inbound-rtp" || r.kind !== "video") return;
-                if (prev && r.timestamp > prev.timestamp) {
-                  const dt = r.timestamp-prev.timestamp;
-                  const count = presented ?? r.framesDecoded;
-                  const fps = Math.round(Math.max(0,count-lastCount)*1000/dt);
-                  const rate = ((r.bytesReceived-prev.bytesReceived)*8/dt/1000).toFixed(1);
-                  $("#stats").textContent = dimensions + (detail.hidden ? " · " + fps + " fps · " + rate + " Mbps" : " · Lossless still");
-                }
-                prev = r;
-                lastCount = presented ?? r.framesDecoded;
-              });
-            }, 1000);
+              if (peer !== pc || polling) return;
+              polling = true;
+              const stats = await pc.getStats().catch(() => null);
+              polling = false;
+              if (peer !== pc || !stats) return;
+              const {inbound:r, rtt} = videoStats(stats);
+              if (!r) return;
+              const count = presented ?? r.framesDecoded;
+              if (prev && r.timestamp > prev.timestamp) {
+                const sample = intervalStats(r, prev, count, lastCount);
+                const before = useVideo();
+                policy.sample(sample.dt, sample.frames, sample.bytes);
+                if (before !== useVideo()) applyPlayback();
+                const lossless = !detail.hidden || (regions.total && regions.total === regions.visible.size);
+                $("#stats").textContent = dimensions + (lossless ? " · Lossless still" :
+                  " · " + sample.fps + " fps · " + sample.rate.toFixed(1) + " Mbps");
+                metrics(r, sample, rtt, performance.now()-lastFrame < 1000 ? receiveDelay : NaN);
+              }
+              prev = r;
+              lastCount = count;
+            }, 500);
           };
           video.srcObject = new MediaStream([track]);
           video.play().catch(() => {if (peer === pc) end("Allow video playback in your browser.");});
@@ -370,7 +435,7 @@ function viewer(info) {
         // directly. No external STUN or TURN service is needed.
         if (socket === ws) {
           ws.send(JSON.stringify(answer));
-          if (playback.value === "video") ws.send("video");
+          if (useVideo()) ws.send("video");
         }
       } catch (err) {
         console.error(err);

@@ -8,6 +8,9 @@ int isAppBundle(void);
 void startupAlert(const char *message);
 void runApp(uintptr_t handle, const char *dashboard, int show);
 void stopApp(void);
+void attachHostMenu(uintptr_t handle, const char *dashboard);
+void showHostDashboard(void);
+void detachHostMenu(void);
 */
 import "C"
 
@@ -15,6 +18,8 @@ import (
 	"context"
 	"runtime/cgo"
 	"unsafe"
+
+	"remote-screen/internal/desktop"
 )
 
 var bundledApp = C.isAppBundle() != 0
@@ -27,22 +32,62 @@ func showStartupError(err error) {
 	}
 }
 
-func runUI(ctx context.Context, h *host, dashboard string, show bool) {
+// With the role picker, the native desktop already pumps AppKit events.
+type menuHost struct {
+	*runningHost
+	handle cgo.Handle
+}
+
+func desktopHost(h *runningHost) desktop.Host {
 	if !bundledApp {
-		runConsole(ctx, dashboard, show)
-		return
+		return h
 	}
-	handle := cgo.NewHandle(h)
+	url := C.CString(h.dashboardURL)
+	defer C.free(unsafe.Pointer(url))
+	handle := cgo.NewHandle(h.host)
+	C.attachHostMenu(C.uintptr_t(handle), url)
+	return menuHost{h, handle}
+}
+
+func (menuHost) OpenDashboard() error {
+	C.showHostDashboard()
+	return nil
+}
+
+func (h menuHost) CloseUI() {
+	C.detachHostMenu()
+	h.handle.Delete()
+}
+
+// An explicit host launch has no desktop window and owns the event loop.
+func runUI(ctx context.Context, h *runningHost, show bool) error {
+	if !bundledApp {
+		return runConsole(ctx, h, show)
+	}
+	handle := cgo.NewHandle(h.host)
 	defer handle.Delete()
-	url := C.CString(dashboard)
+	url := C.CString(h.dashboardURL)
 	defer C.free(unsafe.Pointer(url))
 	var open C.int
 	if show {
 		open = 1
 	}
-	cancel := context.AfterFunc(ctx, func() { C.stopApp() })
-	defer cancel()
+	done := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		defer close(result)
+		select {
+		case <-ctx.Done():
+		case err := <-h.Errors():
+			result <- err
+		case <-done:
+			return
+		}
+		C.stopApp()
+	}()
 	C.runApp(C.uintptr_t(handle), url, open)
+	close(done)
+	return <-result
 }
 
 //export hostDisplayCount

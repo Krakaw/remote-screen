@@ -32,6 +32,8 @@ void stopApp(void) {
 @interface RemoteScreenApp : NSObject <NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, WKNavigationDelegate>
 @property uintptr_t host;
 @property BOOL showInitially;
+@property(strong) NSWindow *desktop;
+@property(weak) id<NSWindowDelegate> desktopDelegate;
 @property(strong) NSURL *dashboard;
 @property(strong) NSStatusItem *item;
 @property(strong) NSWindow *window;
@@ -39,6 +41,11 @@ void stopApp(void) {
 
 @implementation RemoteScreenApp
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    [self installMenu];
+    if (self.showInitially) [self openDashboard:nil];
+}
+
+- (void)installMenu {
     self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     NSImage *icon = [NSImage imageWithSystemSymbolName:@"display.2" accessibilityDescription:@"Remote Screen"];
     if (!icon) icon = [NSImage imageWithSystemSymbolName:@"display" accessibilityDescription:@"Remote Screen"];
@@ -50,7 +57,10 @@ void stopApp(void) {
     menu.delegate = self;
     [menu addItemWithTitle:@"Remote Screen" action:nil keyEquivalent:@""];
     [menu addItem:NSMenuItem.separatorItem];
-    [menu addItemWithTitle:@"Open Remote Screen" action:@selector(openDashboard:) keyEquivalent:@"o"].target = self;
+    if (self.desktop) {
+        [menu addItemWithTitle:@"Open Remote Screen" action:@selector(openDesktop:) keyEquivalent:@"o"].target = self;
+    }
+    [menu addItemWithTitle:@"Open Dashboard" action:@selector(openDashboard:) keyEquivalent:@""].target = self;
     [menu addItemWithTitle:@"Copy Pairing Code" action:@selector(copyCode:) keyEquivalent:@""].target = self;
     [menu addItemWithTitle:@"Display Settings…" action:@selector(displaySettings:) keyEquivalent:@""].target = self;
     [menu addItem:NSMenuItem.separatorItem];
@@ -65,7 +75,17 @@ void stopApp(void) {
     [commands addItemWithTitle:@"Quit Remote Screen" action:@selector(terminate:) keyEquivalent:@"q"];
     [main addItemWithTitle:@"Remote Screen" action:nil keyEquivalent:@""].submenu = commands;
     NSApp.mainMenu = main;
-    if (self.showInitially) [self openDashboard:nil];
+}
+
+- (void)openDesktop:(id)sender {
+    [NSApp activateIgnoringOtherApps:YES];
+    [self.desktop makeKeyAndOrderFront:nil];
+}
+
+- (BOOL)windowShouldClose:(NSWindow *)window {
+    if (window != self.desktop) return YES;
+    [window orderOut:nil];
+    return NO;
 }
 
 - (void)menuNeedsUpdate:(NSMenu *)menu {
@@ -109,7 +129,11 @@ void stopApp(void) {
 
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
         decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
-    decide([action.request.URL isEqual:self.dashboard] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+    NSURL *url = action.request.URL;
+    if ([url.absoluteString hasPrefix:[self.dashboard.absoluteString stringByAppendingString:@"downloads/"]]) {
+        [NSWorkspace.sharedWorkspace openURL:url];
+    }
+    decide([url isEqual:self.dashboard] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {
@@ -142,5 +166,37 @@ void runApp(uintptr_t handle, const char *dashboard, int show) {
         [NSApp run];
         [NSStatusBar.systemStatusBar removeStatusItem:delegate.item];
         NSApp.delegate = nil;
+    }
+}
+
+// The role picker and host share the same main-thread event loop. Only
+// intercept the desktop close button while the menu can bring it back.
+static RemoteScreenApp *hostMenu;
+
+void attachHostMenu(uintptr_t handle, const char *dashboard) {
+    @autoreleasepool {
+        hostMenu = [RemoteScreenApp new];
+        hostMenu.host = handle;
+        hostMenu.dashboard = [NSURL URLWithString:[NSString stringWithUTF8String:dashboard]];
+        hostMenu.desktop = NSApp.mainWindow;
+        hostMenu.desktopDelegate = hostMenu.desktop.delegate;
+        hostMenu.desktop.delegate = hostMenu;
+        [hostMenu installMenu];
+    }
+}
+
+void showHostDashboard(void) {
+    @autoreleasepool {
+        [hostMenu openDashboard:nil];
+    }
+}
+
+void detachHostMenu(void) {
+    @autoreleasepool {
+        [NSStatusBar.systemStatusBar removeStatusItem:hostMenu.item];
+        [hostMenu.window close];
+        hostMenu.desktop.delegate = hostMenu.desktopDelegate;
+        [hostMenu openDesktop:nil];
+        hostMenu = nil;
     }
 }

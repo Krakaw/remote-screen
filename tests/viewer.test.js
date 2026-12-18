@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const {readFileSync} = require("node:fs");
 const {test} = require("node:test");
 const vm = require("node:vm");
+const {PlaybackPolicy, RegionLayer} = require("../web/stream.js");
 const source = readFileSync(require.resolve("../web/app.js"), "utf8");
 
 // Run the viewer's real form and socket handlers without a display or a browser.
@@ -10,14 +11,15 @@ async function loadViewer(storage, hash = "") {
   const $ = id => {
     if (!elements.has(id)) elements.set(id, {
       hidden: true, options: [], value: "", focus() {}, select() {},
-      setAttribute() {}, removeAttribute() {}
+      setAttribute() {}, removeAttribute() {}, getContext() { return null; }
     });
     return elements.get(id);
   };
   $("#size").value = "1280 × 720";
   let socket;
   const page = {
-    document: {querySelector: $, addEventListener() {}},
+    PlaybackPolicy, RegionLayer, async setupDownloads() {},
+    document: {querySelector: $, querySelectorAll: () => [], addEventListener() {}},
     window: {addEventListener() {}, RTCPeerConnection: true},
     screen: {}, devicePixelRatio: 1, localStorage: storage,
     location: {hash}, history: {replaceState() { page.location.hash = ""; }},

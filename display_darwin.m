@@ -60,6 +60,7 @@ static BOOL createMonitor(int slot, int w, int h, BOOL retina) {
 // VideoToolbox outputs AVCC. WebRTC's H.264 payloader expects Annex B with
 // parameter sets before each IDR, including a refresh requested by the browser.
 static const uint8_t prefix[] = {0, 0, 0, 1};
+static char repairFrame;
 static void compressed(void *ctx, void *ref, OSStatus status, VTEncodeInfoFlags flags,
                        CMSampleBufferRef sample) {
     @autoreleasepool {
@@ -101,7 +102,7 @@ static void compressed(void *ctx, void *ref, OSStatus status, VTEncodeInfoFlags 
         CMTime pts = CMSampleBufferGetPresentationTimeStamp(sample);
         int64_t us = CMTimeConvertScale(pts, 1000000, kCMTimeRoundingMethod_Default).value;
         flockfile(stdout);
-        printf("video %lu %lld\n", (unsigned long)frame.length, us);
+        printf("%s %lu %lld\n", ref == &repairFrame ? "repair" : "video", (unsigned long)frame.length, us);
         if (fwrite(frame.bytes, 1, frame.length, stdout) != frame.length || fflush(stdout)) exit(0);
         funlockfile(stdout);
     }
@@ -112,7 +113,15 @@ static dispatch_queue_t videoQueue;
 static CVPixelBufferRef latest;
 static CFTimeInterval lastEncode, lastChange;
 static int refinements;
-static BOOL enableDetail;
+static BOOL enableDetail, enableRegions;
+extern void scanRegions(void *base, int stride, int height);
+
+void emitTile(int id, void *data, int length) {
+    flockfile(stdout);
+    printf("tile %d %d\n",length,id);
+    if ((length && fwrite(data,1,length,stdout)!=length) || fflush(stdout)) exit(0);
+    funlockfile(stdout);
+}
 static int currentRate;
 static atomic_int desiredRate;
 static atomic_bool forceKey;
@@ -156,7 +165,7 @@ static void createEncoder(int width, int height, int kbps) {
     fflush(stdout);
 }
 
-static void encode(CVPixelBufferRef pixels, CMTime pts) {
+static void encode(CVPixelBufferRef pixels, CMTime pts, BOOL repair) {
     int rate = atomic_load(&desiredRate);
     if (rate != currentRate) setRate(rate);
     BOOL key = atomic_exchange(&forceKey, false);
@@ -168,7 +177,7 @@ static void encode(CVPixelBufferRef pixels, CMTime pts) {
         pts = CMTimeAdd(previous,CMTimeMake(1,90000));
     previous=pts;
     OSStatus err = VTCompressionSessionEncodeFrame(encoder, pixels, pts, CMTimeMake(1,60),
-        (__bridge CFDictionaryRef)options, NULL, NULL);
+        (__bridge CFDictionaryRef)options, repair ? &repairFrame : NULL, NULL);
     if (err) { NSLog(@"Cannot submit frame: %d", err); exit(1); }
 }
 
@@ -195,10 +204,10 @@ static void refreshDetail(void) {
     static CFTimeInterval submitted, attempted;
     static BOOL busy;
     CFTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-    if (!latest || busy || submitted==lastEncode || now-lastChange<0.36 ||
+    if (!latest || busy || submitted==lastChange || now-lastChange<0.36 ||
         now-lastEncode<0.15 || now-attempted<1.25) return;
     busy=YES;
-    submitted=lastEncode;
+    submitted=lastChange;
     attempted=now;
     CVPixelBufferRef still = CVPixelBufferRetain(latest);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
@@ -212,7 +221,7 @@ static void refreshDetail(void) {
             CVPixelBufferRelease(still);
             dispatch_async(videoQueue,^{
                 busy=NO;
-                if (submitted!=lastEncode || !png.length || png.length>4*1024*1024) return;
+                if (submitted!=lastChange || !png.length || png.length>4*1024*1024) return;
                 flockfile(stdout);
                 printf("still %lu 0\n",(unsigned long)png.length);
                 if (fwrite(png.bytes,1,png.length,stdout)!=png.length || fflush(stdout)) exit(0);
@@ -237,14 +246,15 @@ static void pollDisplay(int width, int height) {
         CFTimeInterval now = NSProcessInfo.processInfo.systemUptime;
         // Recover lost keyframes even on a completely still desktop.
         if (atomic_load(&forceKey) && now-lastEncode>0.016) {
-            encode(latest,kCMTimeInvalid);
+            // An idle decoder refresh contains the same pixels as the still.
+            encode(latest,kCMTimeInvalid,enableDetail);
         } else if (refinements<2 && now-lastChange>(refinements ? 0.18 : 0.08) && now-lastEncode>0.04) {
             // Give H.264 two chances to refine fine text during short pauses
             // and when a busy background makes the PNG too large to send.
-            encode(latest,kCMTimeInvalid);
+            encode(latest,kCMTimeInvalid,NO);
             refinements++;
         }
-        if (enableDetail) refreshDetail();
+        if (enableDetail && !enableRegions) refreshDetail();
     }
 }
 
@@ -271,8 +281,9 @@ static void testPattern(int slot,int width,int height) {
                 memcpy(row,base,width*4);
                 if (y>=24 && y<56) for(int i=0;i<slot;i++) memset(row+24+i*42,0,32*4);
             }
+            if (enableRegions) scanRegions(base,(int)stride*4,height);
             CVPixelBufferUnlockBaseAddress(pixels,0);
-            encode(pixels,kCMTimeInvalid);
+            encode(pixels,kCMTimeInvalid,NO);
             CVPixelBufferRelease(pixels);
             updatePointer(x,height/2);
         }
@@ -294,6 +305,29 @@ void stopDisplay(void) {
 
 @property int width, height;
 @end
+
+// Some complete samples are identical repaints. Compare only after a pause
+// so normal video never needs to read the screen buffers back on the CPU.
+static BOOL samePixels(CVPixelBufferRef a, CVPixelBufferRef b) {
+    if (a == b) return YES;
+    size_t height = CVPixelBufferGetHeight(a);
+    size_t width = CVPixelBufferGetWidth(a);
+    if (height != CVPixelBufferGetHeight(b) || width != CVPixelBufferGetWidth(b) ||
+        CVPixelBufferGetPixelFormatType(a) != kCVPixelFormatType_32BGRA ||
+        CVPixelBufferGetPixelFormatType(b) != kCVPixelFormatType_32BGRA) return NO;
+    if (CVPixelBufferLockBaseAddress(a, kCVPixelBufferLock_ReadOnly)) return NO;
+    BOOL equal = NO;
+    if (!CVPixelBufferLockBaseAddress(b, kCVPixelBufferLock_ReadOnly)) {
+        const uint8_t *p = CVPixelBufferGetBaseAddress(a), *q = CVPixelBufferGetBaseAddress(b);
+        size_t strideA = CVPixelBufferGetBytesPerRow(a), strideB = CVPixelBufferGetBytesPerRow(b);
+        equal = p && q;
+        for (size_t y = 0; equal && y < height; y++)
+            equal = !memcmp(p + y * strideA, q + y * strideB, width * 4);
+        CVPixelBufferUnlockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
+    }
+    CVPixelBufferUnlockBaseAddress(a, kCVPixelBufferLock_ReadOnly);
+    return equal;
+}
 
 @implementation Output
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
@@ -328,9 +362,21 @@ void stopDisplay(void) {
             NSLog(@"Display is mirrored or no longer active");
             exit(1);
         }
+        if (latest && NSProcessInfo.processInfo.systemUptime - lastChange > 0.35 && samePixels(latest, pixels))
+            return;
+        if (enableRegions) {
+            if (CVPixelBufferGetWidth(pixels) == self.width && CVPixelBufferGetHeight(pixels) == self.height &&
+                CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_32BGRA &&
+                !CVPixelBufferLockBaseAddress(pixels,kCVPixelBufferLock_ReadOnly)) {
+                scanRegions(CVPixelBufferGetBaseAddress(pixels),(int)CVPixelBufferGetBytesPerRow(pixels),self.height);
+                CVPixelBufferUnlockBaseAddress(pixels,kCVPixelBufferLock_ReadOnly);
+            } else {
+                scanRegions(NULL,0,0);
+            }
+        }
         CVPixelBufferRelease(latest);
         latest = CVPixelBufferRetain(pixels);
-        encode(pixels,CMSampleBufferGetPresentationTimeStamp(sample));
+        encode(pixels,CMSampleBufferGetPresentationTimeStamp(sample),NO);
         lastChange = lastEncode;
         refinements = 0;
     }
@@ -396,6 +442,7 @@ static void startStream(int width, int height, int attempts) {
         config.showsCursor = NO;
         config.queueDepth = 3;
         config.pixelFormat = kCVPixelFormatType_32BGRA;
+        if (enableRegions) config.colorSpaceName = kCGColorSpaceSRGB;
         output = [Output new];
         output.width = width;
         output.height = height;
@@ -418,6 +465,7 @@ static void startStream(int width, int height, int attempts) {
 
 int runDisplay(int slot, int width, int height, int demo, int kbps) {
     @autoreleasepool {
+        enableRegions = [NSProcessInfo.processInfo.environment[@"REMOTE_SCREEN_REGIONS"] isEqual:@"1"];
         enableDetail = getenv("REMOTE_SCREEN_DETAIL") != NULL;
         videoQueue = dispatch_queue_create("remote-screen.encode", DISPATCH_QUEUE_SERIAL);
         createEncoder(width,height,kbps);

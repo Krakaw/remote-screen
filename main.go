@@ -25,8 +25,11 @@ import (
 	"os/signal"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
+
+	"remote-screen/internal/desktop"
 )
 
 //go:embed web
@@ -39,56 +42,140 @@ type settings struct {
 	Demo        bool
 }
 
+// AppKit requires its event loop on the process main thread.
+func init() { runtime.LockOSThread() }
+
 func main() {
 	if captureChild() {
 		return
 	}
-	if err := run(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := runApp(ctx, os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) && !errors.Is(err, context.Canceled) {
 		showStartupError(err)
 		log.Fatal(err)
 	}
 }
 
-func run() error {
-	addr := flag.String("listen", "0.0.0.0:8484", "viewer IPv4 address and port")
-	plain := flag.Bool("http", false, "use unencrypted HTTP (trusted networks only)")
-	cert := flag.String("cert", "", "PEM certificate for HTTPS")
-	key := flag.String("key", "", "PEM private key for HTTPS")
-	noOpen := flag.Bool("no-open", false, "do not open the host dashboard")
-	demo := flag.Bool("test-pattern", false, "test streaming without creating or reading any displays")
-	flag.Parse()
-	if (*cert == "") != (*key == "") || (*plain && *cert != "") {
-		return fmt.Errorf("supply both -cert and -key for HTTPS, or neither")
-	}
-	public, err := net.Listen("tcp4", *addr)
-	if err != nil {
-		if errors.Is(err, syscall.EADDRINUSE) {
-			return fmt.Errorf("the viewer address %s is already in use. Stop the other host before starting Remote Screen", *addr)
+type hostOptions struct {
+	addr, cert, key     string
+	plain, noOpen, demo bool
+}
+
+const defaultListen = "0.0.0.0:8484"
+
+func runApp(ctx context.Context, args []string) error {
+	start := func() (desktop.Host, error) {
+		h, err := startHost(hostOptions{addr: defaultListen})
+		if err != nil {
+			return nil, err
 		}
-		return fmt.Errorf("cannot start viewer listener: %w", err)
+		return desktopHost(h), nil
 	}
-	defer public.Close()
+	if len(args) == 0 {
+		return desktop.Run(ctx, nil, true, start)
+	}
+	switch args[0] {
+	case "viewer":
+		return desktop.Run(ctx, args[1:], false, start)
+	case "host":
+		args = args[1:]
+	case "help", "-help", "--help", "-h":
+		fmt.Println("Remote Screen\n\n  remote-screen                 Choose Host or Viewer\n  remote-screen host [flags]    Start the host and open its dashboard\n  remote-screen viewer [flags]  Connect to a host\n\nUse host -help or viewer -help for options. Host flags also work without a subcommand.")
+		return nil
+	default:
+		if !strings.HasPrefix(args[0], "-") {
+			return errors.New("Choose host or viewer, or use -help")
+		}
+	}
+	// Preserve existing scripted host launches with flags and no subcommand.
+	var opts hostOptions
+	flags := flag.NewFlagSet("remote-screen host", flag.ContinueOnError)
+	flags.StringVar(&opts.addr, "listen", defaultListen, "viewer IPv4 address and port")
+	flags.BoolVar(&opts.plain, "http", false, "use unencrypted HTTP (trusted networks only)")
+	flags.StringVar(&opts.cert, "cert", "", "PEM certificate for HTTPS")
+	flags.StringVar(&opts.key, "key", "", "PEM private key for HTTPS")
+	flags.BoolVar(&opts.noOpen, "no-open", false, "do not open the host dashboard")
+	flags.BoolVar(&opts.demo, "test-pattern", false, "test streaming without creating or reading any displays")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("Unexpected host argument")
+	}
+	h, err := startHost(opts)
+	if err != nil {
+		return err
+	}
+	defer h.Stop()
+	cfg := h.cfg
+	fmt.Printf("Remote Screen\n\nHost controls    %s\nViewer           %s\n", h.dashboardURL, strings.Join(cfg.URLs, "\n                 "))
+	if cfg.Fingerprint != "" {
+		fmt.Println("SHA-256         ", cfg.Fingerprint)
+	} else {
+		fmt.Println("Warning: pairing and WebRTC signaling are unencrypted.")
+	}
+	if opts.demo {
+		fmt.Println("Test pattern enabled. No desktops will be created or captured.")
+	}
+	fmt.Println("Press Ctrl+C to stop.")
+	return runUI(ctx, h, !opts.noOpen)
+}
+
+func runConsole(ctx context.Context, h *runningHost, show bool) error {
+	if show {
+		if err := h.OpenDashboard(); err != nil {
+			log.Println("Open the host controls link in your browser.")
+		}
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-h.Errors():
+		return err
+	}
+}
+
+type runningHost struct {
+	*host
+	dashboardURL string
+	servers      []*http.Server
+	issues       chan error
+	cancel       context.CancelFunc
+	serving      sync.WaitGroup
+}
+
+func startHost(opts hostOptions) (*runningHost, error) {
+	if (opts.cert == "") != (opts.key == "") || opts.plain && opts.cert != "" {
+		return nil, errors.New("Supply both -cert and -key for HTTPS, or neither")
+	}
+	public, err := net.Listen("tcp4", opts.addr)
+	if err != nil {
+		return nil, fmt.Errorf("Cannot listen on %s. Check for another host. %w", opts.addr, err)
+	}
 	local, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		return fmt.Errorf("cannot start host controls: %w", err)
+		public.Close()
+		return nil, err
 	}
-	defer local.Close()
-	cfg := settings{Platform: runtime.GOOS, Demo: *demo}
+	cfg := settings{Platform: runtime.GOOS, Demo: opts.demo}
 	source := capture
-	if *demo {
+	if opts.demo {
 		source = pattern
 	}
 	endpoint := public.Addr().(*net.TCPAddr)
 	ips := addresses(endpoint.IP)
 	scheme := "http"
-	if !*plain {
+	if !opts.plain {
 		scheme = "https"
-		pair, err := certificate(*cert, *key, ips)
+		pair, err := certificate(opts.cert, opts.key, ips)
 		if err != nil {
-			return fmt.Errorf("cannot set up HTTPS: %w", err)
+			local.Close()
+			public.Close()
+			return nil, err
 		}
-		fingerprint := sha256.Sum256(pair.Certificate[0])
-		cfg.Fingerprint = strings.ToUpper(hex.EncodeToString(fingerprint[:]))
+		fp := sha256.Sum256(pair.Certificate[0])
+		cfg.Fingerprint = strings.ToUpper(hex.EncodeToString(fp[:]))
 		public = tls.NewListener(public, &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12})
 	}
 	for _, ip := range ips {
@@ -97,52 +184,48 @@ func run() error {
 		}
 		cfg.URLs = append(cfg.URLs, fmt.Sprintf("%s://%s:%d", scheme, ip, endpoint.Port))
 	}
-	h := newHost(cfg, source)
-	dashboard := "http://" + local.Addr().String() + "/"
-	fmt.Printf("Remote Screen\n\nHost controls    %s\nViewer           %s\n", dashboard, strings.Join(cfg.URLs, "\n                 "))
-	if cfg.Fingerprint != "" {
-		fmt.Println("SHA-256         ", cfg.Fingerprint)
-	} else {
-		fmt.Println("Warning: pairing and WebRTC signaling are unencrypted.")
-	}
-	if *demo {
-		fmt.Println("Test pattern enabled. No desktops will be created or captured.")
-	}
-	fmt.Println("Press Ctrl+C to stop.")
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := context.WithCancel(context.Background())
+	h := &runningHost{cancel: cancel, host: newHost(cfg, source), dashboardURL: "http://" + local.Addr().String() + "/", issues: make(chan error, 2)}
 	for listener, handler := range map[net.Listener]http.Handler{local: h.dashboard(local.Addr().String()), public: h.viewer()} {
-		server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
-		go func() {
-			if err := server.Serve(listener); err != nil && ctx.Err() == nil {
-				log.Print(err)
-				stop()
+		server := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
+		h.servers = append(h.servers, server)
+		h.serving.Go(func() {
+			if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				h.issues <- err
 			}
-		}()
+		})
 	}
-	runUI(ctx, h, dashboard, !*noOpen)
-	stop()
-	h.shutdown()
-	return nil
+	return h, nil
 }
 
-func runConsole(ctx context.Context, dashboard string, show bool) {
-	if show {
-		var cmd *exec.Cmd
-		switch runtime.GOOS {
-		case "darwin":
-			cmd = exec.Command("open", dashboard)
-		case "windows":
-			cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", dashboard)
-		default:
-			cmd = exec.Command("xdg-open", dashboard)
-		}
-		go func() {
-			if err := cmd.Run(); err != nil {
-				log.Println("Open the host controls link in your browser.")
-			}
-		}()
+func (h *runningHost) Errors() <-chan error { return h.issues }
+func (h *runningHost) Info() desktop.HostInfo {
+	s := h.status()
+	return desktop.HostInfo{Addresses: s.URLs, Code: s.Code, Fingerprint: s.Fingerprint, Connected: len(s.Displays), Dashboard: h.dashboardURL}
+}
+func (h *runningHost) Stop() {
+	h.cancel()
+	for _, s := range h.servers {
+		s.Close()
 	}
-	<-ctx.Done()
+	h.serving.Wait()
+	h.shutdown()
+}
+func (h *runningHost) OpenDashboard() error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", h.dashboardURL)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", h.dashboardURL)
+	default:
+		cmd = exec.Command("xdg-open", h.dashboardURL)
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
 }
 
 func addresses(bind net.IP) []net.IP {
@@ -182,7 +265,8 @@ func certificate(cert, key string, ips []net.IP) (tls.Certificate, error) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k}, err
 }
 
-func site(m *http.ServeMux) http.Handler {
+func (h *host) site(m *http.ServeMux) http.Handler {
+	h.downloads.register(m)
 	files, _ := fs.Sub(assets, "web")
 	m.Handle("GET /", http.FileServerFS(files))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -199,7 +283,7 @@ func (h *host) viewer() http.Handler {
 	m.HandleFunc("GET /mode", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(settings{Demo: h.cfg.Demo, Platform: h.cfg.Platform})
 	})
-	return site(m)
+	return h.site(m)
 }
 
 // This listener is loopback-only. Reject DNS rebinding and cross-origin forms.
@@ -234,7 +318,7 @@ func (h *host) dashboard(addr string) http.Handler {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	handler := site(m)
+	handler := h.site(m)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != addr {
 			http.Error(w, "Forbidden", 403)

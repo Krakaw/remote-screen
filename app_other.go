@@ -2,10 +2,16 @@
 
 package main
 
-import "context"
+import (
+	"context"
+
+	"remote-screen/internal/desktop"
+)
 
 func showStartupError(error) {}
 
-func runUI(ctx context.Context, _ *host, dashboard string, show bool) {
-	runConsole(ctx, dashboard, show)
+func desktopHost(h *runningHost) desktop.Host { return h }
+
+func runUI(ctx context.Context, h *runningHost, show bool) error {
+	return runConsole(ctx, h, show)
 }

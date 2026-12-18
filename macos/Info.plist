@@ -9,7 +9,7 @@
     <key>CFBundleName</key>
     <string>Remote Screen</string>
     <key>CFBundleIconFile</key>
-    <string>RemoteScreen.icns</string>
+    <string>app.icns</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -18,10 +18,12 @@
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
     <key>LSUIElement</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Connect to viewers on your local network to extend your desktop.</string>
+    <string>Host extra displays or connect to another computer on your local network.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>
