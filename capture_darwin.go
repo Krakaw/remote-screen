@@ -5,6 +5,7 @@ package main
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
 #cgo LDFLAGS: -framework Foundation -framework ScreenCaptureKit -framework CoreImage -framework CoreGraphics -framework VideoToolbox -framework CoreMedia -framework CoreVideo
+void emitTile(int id, void *data, int length);
 void stopDisplay(void);
 void controlEncoder(int kbps, int key);
 int runDisplay(int slot,int width,int height,int demo,int kbps);
@@ -20,15 +21,25 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"time"
+	"unsafe"
 )
 
-func init() {
-	if len(os.Args) > 1 && os.Args[1] == "--display-child" {
-		runtime.LockOSThread()
+// Each child owns exactly one capture. Scan synchronously while the
+// CVPixelBuffer is locked. No pointer into the buffer survives this call.
+var childRegions *regionTracker
+
+//export scanRegions
+func scanRegions(base unsafe.Pointer, stride, height C.int) {
+	if childRegions == nil {
+		return
 	}
+	var frame []byte
+	if base != nil && stride > 0 && height > 0 {
+		frame = unsafe.Slice((*byte)(base), int(stride)*int(height))
+	}
+	childRegions.scan(frame, int(stride), time.Now())
 }
 
 func captureChild() bool {
@@ -42,6 +53,12 @@ func captureChild() bool {
 	kbps, _ := strconv.Atoi(os.Args[6])
 	if slot < 1 || slot > maxDisplays || width < 1 || width > 4096 || height < 1 || height > 4096 || kbps < 900 || kbps > 30000 {
 		os.Exit(2)
+	}
+	if os.Getenv("REMOTE_SCREEN_REGIONS") == "1" {
+		childRegions = newRegions(mode{Width: width, Height: height}, func(id int, data []byte) {
+			C.emitTile(C.int(id), unsafe.Pointer(unsafe.SliceData(data)), C.int(len(data)))
+		})
+		go childRegions.run(context.Background())
 	}
 	go func() {
 		scanner := bufio.NewScanner(os.Stdin)
@@ -81,6 +98,9 @@ func macCapture(ctx context.Context, slot int, m mode, out *streamOutput, demo s
 	cmd := exec.CommandContext(ctx, path, "--display-child", strconv.Itoa(slot), strconv.Itoa(m.Width), strconv.Itoa(m.Height), demo, strconv.Itoa(int(initial)))
 	// A host already running during an upgrade only understands video and cursor.
 	cmd.Env = append(os.Environ(), "REMOTE_SCREEN_DETAIL=1")
+	if out.tile != nil {
+		cmd.Env = append(cmd.Env, "REMOTE_SCREEN_REGIONS=1")
+	}
 	pipe, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -154,7 +174,21 @@ func readMacStream(r io.Reader, m mode, out *streamOutput) error {
 			out.info(m, encoder)
 		case "cursor":
 			out.cursor(int(a), int(b))
-		case "video", "still":
+		case "tile":
+			if a < 0 || a > maxTileBytes || b < 0 || b >= int64(((m.Width+tileSize-1)/tileSize)*((m.Height+tileSize-1)/tileSize)) {
+				return errors.New("invalid tile")
+			}
+			var data []byte
+			if a > 0 {
+				data = make([]byte, a)
+				if _, err = io.ReadFull(reader, data); err != nil {
+					return err
+				}
+			}
+			if out.tile != nil {
+				out.tile(int(b), data)
+			}
+		case "video", "repair", "still":
 			if a < 5 || a > 24<<20 || kind == "still" && a > 4<<20 {
 				return errors.New("invalid access unit size")
 			}
@@ -168,7 +202,11 @@ func readMacStream(r io.Reader, m mode, out *streamOutput) error {
 				}
 				continue
 			}
-			if err = out.video(data, time.Duration(b)*time.Microsecond); err != nil {
+			send := out.video
+			if kind == "repair" && out.repair != nil {
+				send = out.repair
+			}
+			if err = send(data, time.Duration(b)*time.Microsecond); err != nil {
 				return err
 			}
 		default:

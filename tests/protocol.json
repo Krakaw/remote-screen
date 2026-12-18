@@ -1,0 +1,11 @@
+{
+  "pairing":{"Code":"00341234","Width":2560,"Height":1600,"Retina":true,"Regions":true},
+  "tile":"tile 69 8",
+  "clear":"tile 69 0",
+  "pointer":[255,255,255,254,0,42,255,255],
+  "activity":[
+    [500,30,50000,false],[500,0,0,false],[500,1,500000,false],
+    [500,12,30000,false],[500,12,30000,false],[500,12,30000,true],
+    [500,0,0,true],[500,0,0,true],[500,0,0,true],[500,0,0,true],[500,0,0,true],[500,0,0,false]
+  ]
+}

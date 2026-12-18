@@ -7,6 +7,8 @@
 <title>Remote Screen</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
+<script defer src="stream.js"></script>
+<script defer src="downloads.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -15,10 +17,15 @@
  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></symbol>
  <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 11a9 9 0 0 0-16-5L3 9m0-6v6h6M3 13a9 9 0 0 0 16 5l2-3m0 6v-6h-6"/></symbol>
  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 5 2.2c-1.5 1-2 1.5-2 2.6M12 17h.01"/></symbol>
+ <symbol id="downloadIcon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
  <symbol id="expand" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5"/></symbol>
 </svg>
 <header>
  <div class="brand"><img src="icon.svg" alt="">Remote Screen</div>
+ <div id="downloads" hidden>
+  <a id="downloadApp" hidden><svg aria-hidden="true"><use href="#downloadIcon"/></svg>Download desktop app</a>
+  <button id="chooseOS" aria-haspopup="dialog" aria-controls="downloadDialog"><span id="osLabel">Download desktop app</span><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
+ </div>
  <button id="guide" class="bare"><svg><use href="#help"/></svg>Setup guide</button>
 </header>
 <main>
@@ -76,7 +83,7 @@
   </form>
  </section>
 </main>
-<dialog>
+<dialog id="setupDialog">
  <button class="square" id="close" aria-label="Close">×</button>
  <h2>Setup guide</h2>
  <h3>1. Start the host</h3>
@@ -86,18 +93,48 @@
  <h3>3. Arrange your desktop</h3>
  <p>In the host’s display settings, place each new screen where it sits on your desk. Drag a window across the edge using the host’s mouse. On the viewer, press F for full screen or move the pointer for controls.</p>
 </dialog>
+<dialog id="downloadDialog" aria-labelledby="downloadTitle">
+ <button class="square" id="closeDownloads" aria-label="Close downloads">×</button>
+ <h2 id="downloadTitle">Download desktop app</h2>
+ <p>Choose the operating system for the computer you’re installing on. Each ZIP includes Host and Viewer.</p>
+ <div class="builds">
+  <a data-os="darwin" hidden><strong>macOS</strong><span>Apple silicon &amp; Intel</span><svg aria-hidden="true"><use href="#downloadIcon"/></svg></a>
+  <a data-os="windows" hidden><strong>Windows</strong><span>x64</span><svg aria-hidden="true"><use href="#downloadIcon"/></svg></a>
+  <a data-os="linux" hidden><strong>Linux</strong><span>x64</span><svg aria-hidden="true"><use href="#downloadIcon"/></svg></a>
+ </div>
+ <p>Extract the full ZIP. On Windows and Linux, follow the included setup instructions for SDL2 and GStreamer.</p>
+</dialog>
 <div id="live" hidden>
  <video autoplay muted playsinline disablepictureinpicture></video>
  <img id="detail" alt="" hidden>
+ <canvas id="regions" hidden></canvas>
+ <aside id="diagnostics" hidden aria-label="Stream diagnostics">
+  <div><strong>Stream diagnostics</strong><button id="hideStats" aria-label="Close diagnostics">×</button></div>
+  <dl>
+   <dt>Playback</dt><dd id="modeValue">—</dd>
+   <dt>Resolution</dt><dd id="resValue">—</dd>
+   <dt>Frame rate</dt><dd id="fpsValue">—</dd>
+   <dt>Video bitrate</dt><dd id="rateValue">—</dd>
+   <dt>Round trip</dt><dd id="rttValue">—</dd>
+   <dt>Network jitter</dt><dd id="jitterValue">—</dd>
+   <dt>Playout buffer</dt><dd id="bufferValue">—</dd>
+   <dt>Receive to display</dt><dd id="delayValue">—</dd>
+   <dt>Packet loss</dt><dd id="lossValue">—</dd>
+   <dt>Dropped frames</dt><dd id="dropsValue">—</dd>
+   <dt>Lossless tiles</dt><dd id="tilesValue">—</dd>
+  </dl>
+ </aside>
  <svg id="pointer" hidden viewBox="0 0 20 26" aria-hidden="true">
   <path d="M1 1v21l5.5-5 4 8 4-2-4-8H18Z"/>
  </svg>
  <div id="tools">
   <span id="stats"></span>
   <select id="playback" aria-label="Playback mode" title="Video adds buffering for smoother playback on Wi-Fi">
+   <option value="auto">Auto</option>
    <option value="desktop">Desktop</option>
    <option value="video">Smooth video</option>
   </select>
+  <button id="showStats" aria-controls="diagnostics" aria-expanded="false" title="Stream diagnostics (D)">Stats</button>
   <button id="fullscreen"><svg><use href="#expand"/></svg><span>Full screen</span></button>
   <button id="leave">Disconnect</button>
  </div>

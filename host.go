@@ -14,19 +14,16 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"remote-screen/internal/protocol"
 )
 
 const maxDisplays = 4
 
-type mode struct{ Width, Height int }
+type mode = protocol.Mode
+type request = protocol.Request
 
-var modes = []mode{{1280, 720}, {1440, 900}, {1600, 900}, {1920, 1080}, {1920, 1200}, {2560, 1440}, {2560, 1600}, {1080, 1920}}
+var modes = protocol.Modes
 
-type request struct {
-	Code   string
-	Retina bool
-	mode
-}
 type display struct {
 	ID, Slot int
 	IP       string
@@ -37,25 +34,27 @@ type display struct {
 }
 type session struct {
 	display
-	retina bool
-	stop   context.CancelFunc
+	retina  bool
+	regions bool
+	stop    context.CancelFunc
 }
 type captureFunc func(context.Context, int, mode, *streamOutput) error
 type host struct {
-	cfg      settings
-	capture  captureFunc
-	mu       sync.Mutex
-	wg       sync.WaitGroup
-	closed   bool
-	code     string
-	failures int
-	reset    time.Time
-	next     int
-	sessions map[int]*session
+	downloads catalog
+	cfg       settings
+	capture   captureFunc
+	mu        sync.Mutex
+	wg        sync.WaitGroup
+	closed    bool
+	code      string
+	failures  int
+	reset     time.Time
+	next      int
+	sessions  map[int]*session
 }
 
 func newHost(cfg settings, source captureFunc) *host {
-	h := &host{cfg: cfg, capture: source, sessions: make(map[int]*session)}
+	h := &host{downloads: localDownloads(), cfg: cfg, capture: source, sessions: make(map[int]*session)}
 	h.rotate()
 	return h
 }
@@ -108,7 +107,7 @@ func (h *host) join(req request, ip string,
 	}
 	valid := false
 	for _, m := range modes {
-		if req.mode == m {
+		if req.Mode == m {
 			valid = true
 		}
 	}
@@ -124,7 +123,7 @@ func (h *host) join(req request, ip string,
 			continue
 		}
 		h.next++
-		s := &session{display: display{ID: h.next, Slot: i, IP: ip, mode: req.mode}, retina: req.Retina && req.Width >= 2560, stop: stop}
+		s := &session{display: display{ID: h.next, Slot: i, IP: ip, mode: req.Mode}, regions: req.Regions, retina: req.Retina && req.Width >= 2560, stop: stop}
 		h.sessions[s.ID] = s
 		h.wg.Add(1)
 		return s, nil
@@ -159,6 +158,10 @@ func (h *host) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.Close()
+	// HTTP server shutdown does not close upgraded connections. Cancel
+	// unfinished pairing and negotiation when the desktop changes roles.
+	stopClose := context.AfterFunc(r.Context(), func() { c.Close() })
+	defer stopClose()
 	c.SetReadLimit(512)
 	c.SetReadDeadline(time.Now().Add(8 * time.Second))
 	var req request

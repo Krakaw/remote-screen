@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"log"
 	"net"
+	"remote-screen/internal/protocol"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,16 +21,20 @@ import (
 // The encoder reads the latest target and consumes keyframe requests.
 // Feedback never blocks the RTP writer or the cursor channel.
 type streamOutput struct {
-	kbps   atomic.Int32
-	key    atomic.Bool
-	info   func(mode, string)
-	video  func([]byte, time.Duration) error
-	cursor func(int, int)
-	still  func([]byte)
-	retina bool
+	kbps         atomic.Int32
+	key          atomic.Bool
+	info         func(mode, string)
+	video        func([]byte, time.Duration) error
+	repair       func([]byte, time.Duration) error
+	cursor       func(int, int)
+	still        func([]byte)
+	retina       bool
+	tile         func(int, []byte)
+	lastMotion   atomic.Int64
+	backoffUntil atomic.Int64
 }
 
-const playoutDelayURI = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay"
+const playoutDelayURI = protocol.DelayURI
 
 func newPeer(ip net.IP) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, *webrtc.RTPSender, *webrtc.DataChannel, error) {
 	var engine webrtc.MediaEngine
@@ -139,7 +143,7 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 	})
 	if err = negotiate(ctx, c, pc); err != nil {
 		log.Print(err)
-		return errors.New("WebRTC negotiation failed. Use a browser with H.264 support.")
+		return errors.New("WebRTC negotiation failed. Check H.264 support on the viewer.")
 	}
 	// The pairing socket also accepts a live playback preference.
 	extend := func() { c.SetReadDeadline(time.Now().Add(16 * time.Second)) }
@@ -155,9 +159,9 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 				return
 			}
 			switch string(message) {
-			case "video":
+			case protocol.Video:
 				cinema.Store(true)
-			case "desktop":
+			case protocol.Desktop:
 				cinema.Store(false)
 			default:
 				return
@@ -173,10 +177,17 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 		return errors.New("WebRTC connection timed out. Allow UDP ports 8485–8500 on the host.")
 	}
 
-	go details.run(ctx)
 	defer cancel()
 	out := &streamOutput{still: details.publish, retina: s.retina}
 	out.kbps.Store(initialRate(s.mode))
+	if s.regions {
+		q := newTileQueue()
+		out.tile = q.publish
+		out.still = nil
+		go q.run(ctx, details.channel, out)
+	} else {
+		go details.run(ctx)
+	}
 	out.info = func(m mode, encoder string) {
 		h.mu.Lock()
 		s.mode = m
@@ -199,13 +210,22 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 	var first sync.Once
 	started := make(chan struct{})
 	var last uint32
+	// A keyframe requested while idle repairs the decoder without changing
+	// the desktop. Only a genuine update should clear the lossless image.
 	out.video = func(frame []byte, pts time.Duration) error {
+		out.lastMotion.Store(time.Now().UnixMilli())
+		if !s.regions {
+			details.publish(nil)
+		}
+		return out.repair(frame, pts)
+	}
+	out.repair = func(frame []byte, pts time.Duration) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		details.publish(nil)
 		delay := desktopDelay
-		if cinema.Load() {
+		videoMode := cinema.Load()
+		if videoMode {
 			delay = videoDelay
 		}
 		stamp := uint32(pts.Microseconds() * 9 / 100)
@@ -214,7 +234,17 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 		}
 		last = stamp
 		packets := packetizer.Payload(1160, frame)
+		start := time.Now()
+		window := pacingWindow(len(frame), out.kbps.Load(), videoMode, start.UnixMilli() < out.backoffUntil.Load())
 		for i, payload := range packets {
+			if offset := packetDeadline(window, i, len(packets)); offset > 0 {
+				if wait := time.Until(start.Add(offset)); wait > 0 {
+					time.Sleep(wait)
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+			}
 			packet := rtp.Packet{Header: rtp.Header{Version: 2, Marker: i == len(packets)-1, SequenceNumber: seq.NextSequenceNumber(), Timestamp: stamp}, Payload: payload}
 			if delayID != 0 {
 				if err := packet.SetExtension(delayID, delay); err != nil {
@@ -241,11 +271,7 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 		if dc.ReadyState() != webrtc.DataChannelStateOpen || dc.BufferedAmount() > 128 {
 			return
 		}
-		var data [8]byte
-		binary.BigEndian.PutUint32(data[:], serial.Add(1))
-		binary.BigEndian.PutUint16(data[4:], uint16(x))
-		binary.BigEndian.PutUint16(data[6:], uint16(y))
-		_ = dc.Send(data[:])
+		_ = dc.Send(protocol.Pointer{Serial: serial.Add(1), X: x, Y: y}.Bytes())
 	}
 	go out.feedback(sender, func(rate int32) { h.mu.Lock(); s.TargetKbps = int(rate); h.mu.Unlock() })
 	done := make(chan error, 1)
@@ -354,6 +380,9 @@ func (out *streamOutput) feedback(sender *webrtc.RTPSender, update func(int32)) 
 					b.report(now, 0, 0, int32(r.Bitrate/1000))
 				}
 			}
+		}
+		if b.target < rate {
+			out.backoffUntil.Store(now.Add(3 * time.Second).UnixMilli())
 		}
 		if b.target != rate {
 			rate = b.target

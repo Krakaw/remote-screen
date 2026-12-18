@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
+	"remote-screen/internal/viewer"
 )
 
 func TestDetailChanges(t *testing.T) {
@@ -77,47 +78,66 @@ func TestDashboardBoundary(t *testing.T) {
 
 func TestLimits(t *testing.T) {
 	h := newHost(settings{}, pattern)
-	bad := request{Code: "wrong", mode: modes[0]}
+	bad := request{Code: "wrong", Mode: modes[0]}
 	for range 10 {
 		if _, err := h.join(bad, "", nil); err == nil {
 			t.Fatal("accepted invalid code")
 		}
 	}
-	if _, err := h.join(request{Code: h.code, mode: modes[0]}, "", nil); err == nil || !strings.Contains(err.Error(), "Too many") {
+	if _, err := h.join(request{Code: h.code, Mode: modes[0]}, "", nil); err == nil || !strings.Contains(err.Error(), "Too many") {
 		t.Fatal("pairing not throttled")
 	}
 	h.rotate()
-	if _, err := h.join(request{Code: h.code, mode: mode{30000, 1}}, "", nil); err == nil {
+	if _, err := h.join(request{Code: h.code, Mode: mode{Width: 30000, Height: 1}}, "", nil); err == nil {
 		t.Fatal("accepted invalid dimensions")
 	}
 	for i := 1; i <= maxDisplays; i++ {
-		s, err := h.join(request{Code: h.code, mode: modes[0]}, "", func() {})
+		s, err := h.join(request{Code: h.code, Mode: modes[0]}, "", func() {})
 		if err != nil || s.Slot != i {
 			t.Fatal("wrong slot", s, err)
 		}
 		h.wg.Done()
 	}
-	if _, err := h.join(request{Code: h.code, mode: modes[0]}, "", nil); err == nil {
+	if _, err := h.join(request{Code: h.code, Mode: modes[0]}, "", nil); err == nil {
 		t.Fatal("over capacity")
 	}
+}
+
+type fakeDecoder struct{}
+
+func (fakeDecoder) Name() string { return "test" }
+func (fakeDecoder) Close()       {}
+func (fakeDecoder) Decode(b []byte) (*viewer.Frame, error) {
+	return &viewer.Frame{Size: modes[0]}, nil
 }
 
 func TestStreamLifecycle(t *testing.T) {
 	adapted := make(chan struct{}, 1)
 	refresh := make(chan []byte, 1)
+	tiles := make(chan []byte, 1)
 	source := func(ctx context.Context, slot int, m mode, out *streamOutput) error {
 		ticker := time.NewTicker(time.Millisecond * 15)
 		defer ticker.Stop()
 		out.info(m, "test")
 		var still bool
+		var patches <-chan []byte
+		if out.tile != nil {
+			patches = tiles
+		}
 		for i := 0; ; i++ {
 			select {
 			case <-ctx.Done():
 				return nil
+			case data := <-patches:
+				out.tile(3, data)
 			case image := <-refresh:
 				still = image != nil
 				if still {
 					out.still(image)
+					// A decoder refresh must not cancel a pending PNG.
+					if err := out.repair([]byte{0, 0, 0, 1, 0x65, byte(slot)}, time.Duration(i)*time.Millisecond*15); err != nil {
+						return err
+					}
 				}
 			case <-ticker.C:
 				out.cursor(slot, 100)
@@ -130,13 +150,17 @@ func TestStreamLifecycle(t *testing.T) {
 					default:
 					}
 				}
-				if err := out.video([]byte{0, 0, 0, 1, 0x65, byte(slot)}, time.Duration(i)*time.Millisecond*15); err != nil {
+				sample := []byte{0, 0, 0, 1, 0x65, byte(slot)}
+				if slot == 3 {
+					sample = append([]byte{0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x33, 0, 0, 0, 1, 0x68, 0x12, 0x34}, sample...)
+				}
+				if err := out.video(sample, time.Duration(i)*time.Millisecond*15); err != nil {
 					return err
 				}
 			}
 		}
 	}
-	h := newHost(settings{}, source)
+	h := newHost(settings{Platform: "darwin", Demo: true}, source)
 	srv := httptest.NewServer(h.viewer())
 	defer srv.Close()
 	defer h.shutdown()
@@ -147,13 +171,13 @@ func TestStreamLifecycle(t *testing.T) {
 		}
 		t.Fatal("expected origin rejection")
 	}
-	type viewer struct {
+	type browserPeer struct {
 		*websocket.Conn
 		frames  chan int
 		cursors chan int
 		details chan webrtc.DataChannelMessage
 	}
-	connect := func() *viewer {
+	connect := func(regions bool) *browserPeer {
 		c, _, err := websocket.DefaultDialer.Dial(endpoint, http.Header{"Origin": {srv.URL}})
 		if err != nil {
 			t.Fatal(err)
@@ -165,7 +189,7 @@ func TestStreamLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { c.Close(); pc.Close() })
-		v := &viewer{c, make(chan int, 1), make(chan int, 1), make(chan webrtc.DataChannelMessage, 512)}
+		v := &browserPeer{c, make(chan int, 1), make(chan int, 1), make(chan webrtc.DataChannelMessage, 512)}
 		pc.OnDataChannel(func(channel *webrtc.DataChannel) {
 			if channel.Label() == "detail" {
 				channel.OnMessage(func(msg webrtc.DataChannelMessage) { v.details <- msg })
@@ -203,7 +227,7 @@ func TestStreamLifecycle(t *testing.T) {
 			}
 		})
 		c.SetReadDeadline(time.Now().Add(5 * time.Second))
-		if err = c.WriteJSON(request{Code: h.status().Code, mode: modes[0]}); err != nil {
+		if err = c.WriteJSON(request{Code: h.status().Code, Regions: regions, Mode: modes[0]}); err != nil {
 			t.Fatal(err)
 		}
 		var offer webrtc.SessionDescription
@@ -225,7 +249,7 @@ func TestStreamLifecycle(t *testing.T) {
 		}
 		return v
 	}
-	frame := func(v *viewer, slot int) {
+	frame := func(v *browserPeer, slot int) {
 		t.Helper()
 		for _, ch := range []chan int{v.frames, v.cursors} {
 			select {
@@ -238,7 +262,7 @@ func TestStreamLifecycle(t *testing.T) {
 			}
 		}
 	}
-	one := connect()
+	one := connect(false)
 	frame(one, 1)
 	select {
 	case <-adapted:
@@ -247,10 +271,10 @@ func TestStreamLifecycle(t *testing.T) {
 	}
 	// Resume video during a large transfer, then verify that the next image
 	// is delivered intact even if old chunks were already in flight.
-	message := func() webrtc.DataChannelMessage {
+	message := func(v *browserPeer) webrtc.DataChannelMessage {
 		t.Helper()
 		select {
-		case msg := <-one.details:
+		case msg := <-v.details:
 			return msg
 		case <-time.After(5 * time.Second):
 			t.Fatal("no detail message")
@@ -258,12 +282,12 @@ func TestStreamLifecycle(t *testing.T) {
 		}
 	}
 	refresh <- make([]byte, 4<<20)
-	if msg := message(); !msg.IsString || string(msg.Data) != "4194304" {
+	if msg := message(one); !msg.IsString || string(msg.Data) != "4194304" {
 		t.Fatal("missing initial image size")
 	}
 	refresh <- nil
 	for {
-		if msg := message(); msg.IsString {
+		if msg := message(one); msg.IsString {
 			if string(msg.Data) != "0" {
 				t.Fatal("missing clear on motion")
 			}
@@ -272,12 +296,12 @@ func TestStreamLifecycle(t *testing.T) {
 	}
 	image := bytes.Repeat([]byte("second image"), 8193)
 	refresh <- image
-	if msg := message(); !msg.IsString || string(msg.Data) != strconv.Itoa(len(image)) {
+	if msg := message(one); !msg.IsString || string(msg.Data) != strconv.Itoa(len(image)) {
 		t.Fatal("wrong replacement image size")
 	}
 	var received []byte
 	for len(received) < len(image) {
-		msg := message()
+		msg := message(one)
 		if msg.IsString || len(msg.Data) > 12<<10 {
 			t.Fatal("unexpected image chunk")
 		}
@@ -287,11 +311,31 @@ func TestStreamLifecycle(t *testing.T) {
 		t.Fatal("corrupt replacement image")
 	}
 	refresh <- nil
-	if msg := message(); !msg.IsString || string(msg.Data) != "0" {
+	if msg := message(one); !msg.IsString || string(msg.Data) != "0" {
 		t.Fatal("did not clear completed image")
 	}
-	two := connect()
+	two := connect(true)
 	frame(two, 2)
+	tile := bytes.Repeat([]byte("pixel"), 4000)
+	tiles <- tile
+	if msg := message(two); !msg.IsString || string(msg.Data) != "tile 3 20000" {
+		t.Fatal("missing tile header")
+	}
+	received = nil
+	for len(received) < len(tile) {
+		msg := message(two)
+		if msg.IsString || len(msg.Data) > 12<<10 {
+			t.Fatal("live video interrupted tile transfer")
+		}
+		received = append(received, msg.Data...)
+	}
+	if !bytes.Equal(received, tile) {
+		t.Fatal("corrupt tile")
+	}
+	tiles <- nil
+	if msg := message(two); !msg.IsString || string(msg.Data) != "tile 3 0" {
+		t.Fatal("missing tile clear")
+	}
 	for range 4 {
 		frame(one, 1)
 		frame(two, 2)
@@ -299,6 +343,59 @@ func TestStreamLifecycle(t *testing.T) {
 	if len(h.status().Displays) != 2 {
 		t.Fatal("expected two active displays")
 	}
+	// The native receiver should coexist with both browser-style peers.
+	secure := httptest.NewTLSServer(h.viewer())
+	defer secure.Close()
+	nativeContext, stop := context.WithTimeout(context.Background(), 15*time.Second)
+	defer stop()
+	endpointTLS, err := viewer.Probe(nativeContext, strings.TrimPrefix(secure.URL, "https://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	join := request{Code: h.status().Code, Mode: modes[0], Regions: true}
+	bad := join
+	bad.Code = "11111111"
+	if bad.Code == join.Code {
+		bad.Code = "22222222"
+	}
+	if err := viewer.Run(nativeContext, endpointTLS, endpointTLS.Fingerprint, bad, fakeDecoder{}, viewer.NewDisplay("auto")); err == nil || !strings.Contains(err.Error(), "Incorrect") {
+		t.Fatal("pairing error not surfaced", err)
+	}
+	d := viewer.NewDisplay("auto")
+	defer d.Close()
+	nativeDone := make(chan error, 1)
+	go func() {
+		nativeDone <- viewer.Run(nativeContext, endpointTLS, endpointTLS.Fingerprint, join, fakeDecoder{}, d)
+	}()
+	for {
+		select {
+		case err := <-nativeDone:
+			t.Fatal(err)
+		case <-nativeContext.Done():
+			t.Fatal("native media timeout")
+		case now := <-time.After(10 * time.Millisecond):
+			u := d.Poll(now)
+			u.Frame.Close()
+			if u.Frame == nil || u.Pointer.X != 3 {
+				continue
+			}
+		}
+		break
+	}
+	h.mu.Lock()
+	h.rotate()
+	for _, s := range h.sessions {
+		if s.Slot == 3 {
+			s.stop()
+		}
+	}
+	h.mu.Unlock()
+	select {
+	case <-nativeDone:
+	case <-time.After(4 * time.Second):
+		t.Fatal("native viewer did not exit on host disconnect")
+	}
+	frame(two, 2)
 	one.Close()
 	deadline := time.Now().Add(2 * time.Second)
 	for len(h.status().Displays) != 1 {
@@ -308,7 +405,7 @@ func TestStreamLifecycle(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	frame(two, 2)
-	next := connect()
+	next := connect(false)
 	frame(next, 1)
 	h.shutdown()
 	if len(h.status().Displays) != 0 {
@@ -352,5 +449,77 @@ func TestController(t *testing.T) {
 	}
 	if roundTrip(time.Unix(0, 0), rtcp.ReceptionReport{LastSenderReport: uint32((2208988800<<16 - 8192) & 0xffffffff), Delay: 4096}) != time.Second/16 {
 		t.Fatal("RTT calculation")
+	}
+}
+
+func TestNativeReconnect(t *testing.T) {
+	// A real ICE peer and socket are torn down each time. Only capture and
+	// decode are stubbed so this also runs without desktop permissions.
+	source := func(ctx context.Context, slot int, m mode, out *streamOutput) error {
+		out.info(m, "test")
+		tick := time.NewTicker(25 * time.Millisecond)
+		defer tick.Stop()
+		for i := 1; ; i++ {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-tick.C:
+				frame := []byte{0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x33, 0, 0, 0, 1, 0x68, 0x12, 0x34, 0, 0, 0, 1, 0x65, byte(slot)}
+				if err := out.video(frame, time.Duration(i)*25*time.Millisecond); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	h := newHost(settings{Platform: "darwin", Demo: true}, source)
+	server := httptest.NewTLSServer(h.viewer())
+	defer server.Close()
+	defer h.shutdown()
+	for i := range 5 {
+		func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			e, err := viewer.Probe(ctx, strings.TrimPrefix(server.URL, "https://"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := viewer.NewDisplay("video")
+			defer d.Close()
+			done := make(chan error, 1)
+			req := request{Code: h.status().Code, Mode: modes[0], Regions: true}
+			go func() { done <- viewer.Run(ctx, e, e.Fingerprint, req, fakeDecoder{}, d) }()
+			for {
+				select {
+				case err := <-done:
+					t.Fatal("early disconnect", err)
+				case <-ctx.Done():
+					t.Fatal("no first picture", i)
+				case now := <-time.After(10 * time.Millisecond):
+					u := d.Poll(now)
+					if u.Frame == nil {
+						continue
+					}
+					u.Frame.Close()
+				}
+				break
+			}
+			peers := h.status().Displays
+			if len(peers) != 1 || peers[0].Slot != 1 {
+				t.Fatal("slot unavailable", i)
+			}
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("client disconnect timed out")
+			}
+			deadline := time.Now().Add(3 * time.Second)
+			for len(h.status().Displays) != 0 {
+				if time.Now().After(deadline) {
+					t.Fatal("slot still occupied after disconnect", i)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
 	}
 }

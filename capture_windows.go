@@ -172,7 +172,7 @@ func capture(ctx context.Context, slot int, m mode, out *streamOutput) error {
 	if err != nil {
 		return err
 	}
-	m = mode{int(t.bounds.Right - t.bounds.Left), int(t.bounds.Bottom - t.bounds.Top)}
+	m = mode{Width: int(t.bounds.Right - t.bounds.Left), Height: int(t.bounds.Bottom - t.bounds.Top)}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go t.pointer(ctx, out)
