@@ -22,15 +22,26 @@ type assembler struct {
 	next              uint16
 	started, fragment bool
 	depacketizer      codecs.H264Packet
+	hevc              bool
+	h265              codecs.H265Depacketizer
+	fragmentType      byte
 	unit              accessUnit
-	sps, pps          bool
+	vps, sps, pps     bool
 	first             time.Time
 	missing           time.Time
 }
 
 const maxUnit = 24 << 20
 
-func parameterStart(payload []byte) bool {
+func (a *assembler) parameterStart(payload []byte) bool {
+	if a.hevc {
+		// The host sends single NAL units or FUs without aggregation or DONL.
+		if len(payload) < 3 {
+			return false
+		}
+		kind := (payload[0] >> 1) & 63
+		return kind == 32 || kind == 49 && payload[2] == 0x80|32
+	}
 	if len(payload) == 0 {
 		return false
 	}
@@ -47,7 +58,7 @@ func parameterStart(payload []byte) bool {
 
 // Drop the whole prediction chain after a hole. The host repeats parameter
 // sets on each IDR, so recovery doesn't reuse stale decoder configuration.
-func (a *assembler) reset() { *a = assembler{} }
+func (a *assembler) reset() { *a = assembler{hevc: a.hevc} }
 
 func (a *assembler) push(p *rtp.Packet, now time.Time) (frames []accessUnit, lost int) {
 	if len(p.Payload) == 0 {
@@ -57,7 +68,7 @@ func (a *assembler) push(p *rtp.Packet, now time.Time) (frames []accessUnit, los
 		a.pending = make(map[uint16]*rtp.Packet)
 	}
 	if !a.started {
-		if !parameterStart(p.Payload) {
+		if !a.parameterStart(p.Payload) {
 			if len(a.pending) < 512 {
 				a.pending[p.SequenceNumber] = p
 			}
@@ -80,7 +91,7 @@ func (a *assembler) push(p *rtp.Packet, now time.Time) (frames []accessUnit, los
 	}
 	if diff > 2048 || len(a.pending) >= 512 {
 		a.reset()
-		if parameterStart(p.Payload) {
+		if a.parameterStart(p.Payload) {
 			frames, _ = a.push(p, now)
 		}
 		return frames, max(1, int(diff))
@@ -95,7 +106,7 @@ func (a *assembler) push(p *rtp.Packet, now time.Time) (frames []accessUnit, los
 		a.next++
 		if !a.first.IsZero() && q.Timestamp != a.unit.stamp {
 			a.reset()
-			if parameterStart(q.Payload) {
+			if a.parameterStart(q.Payload) {
 				frames, _ = a.push(q, now)
 			}
 			return frames, 1
@@ -111,7 +122,7 @@ func (a *assembler) push(p *rtp.Packet, now time.Time) (frames []accessUnit, los
 			return frames, 1
 		}
 		if q.Marker {
-			if len(a.unit.data) == 0 || a.unit.key && (!a.sps || !a.pps) {
+			if len(a.unit.data) == 0 || a.unit.key && (!a.sps || !a.pps || a.hevc && !a.vps) {
 				a.reset()
 				return frames, 1
 			}
@@ -120,7 +131,7 @@ func (a *assembler) push(p *rtp.Packet, now time.Time) (frames []accessUnit, los
 			a.first = time.Time{}
 			a.rawBytes, a.packets = 0, 0
 			a.unit = accessUnit{}
-			a.sps, a.pps = false, false
+			a.vps, a.sps, a.pps = false, false, false
 		}
 	}
 	if len(a.pending) == 0 {
@@ -136,6 +147,9 @@ func (a *assembler) push(p *rtp.Packet, now time.Time) (frames []accessUnit, los
 func (a *assembler) add(b []byte) bool {
 	if len(b) == 0 || b[0]&0x80 != 0 {
 		return false
+	}
+	if a.hevc {
+		return a.addHEVC(b)
 	}
 	kind := b[0] & 31
 	if kind != 28 && a.fragment {
@@ -177,6 +191,45 @@ func (a *assembler) add(b []byte) bool {
 		note(kind)
 	}
 	data, err := a.depacketizer.Unmarshal(b)
+	if err != nil || len(a.unit.data)+len(data) > maxUnit {
+		return false
+	}
+	a.unit.data = append(a.unit.data, data...)
+	return true
+}
+
+// RFC 7798 single-layer HEVC. Reject orphaned or mismatched fragments
+// before the depacketizer buffers them. Each sync frame carries all three
+// parameter sets so a resized or recovering decoder starts independently.
+func (a *assembler) addHEVC(b []byte) bool {
+	if len(b) < 3 || b[0]&1 != 0 || b[1]>>3 != 0 || b[1]&7 == 0 {
+		return false
+	}
+	kind := (b[0] >> 1) & 63
+	if kind == 49 {
+		start, end := b[2]&128 != 0, b[2]&64 != 0
+		kind = b[2] & 63
+		if len(b) < 4 || start == a.fragment || start && end || !start && a.fragmentType != kind {
+			return false
+		}
+		a.fragment, a.fragmentType = !end, kind
+	} else if a.fragment {
+		return false
+	}
+	if kind >= 48 {
+		return false
+	}
+	switch kind {
+	case 32:
+		a.vps = true
+	case 33:
+		a.sps = true
+	case 34:
+		a.pps = true
+	case 16, 17, 18, 19, 20, 21:
+		a.unit.key = true
+	}
+	data, err := a.h265.Unmarshal(b)
 	if err != nil || len(a.unit.data)+len(data) > maxUnit {
 		return false
 	}

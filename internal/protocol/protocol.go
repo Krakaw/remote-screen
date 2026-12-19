@@ -16,6 +16,7 @@ var Modes = []Mode{{1280, 720}, {1440, 900}, {1600, 900}, {1920, 1080}, {1920, 1
 type Request struct {
 	Code            string
 	Retina, Regions bool
+	HEVC            bool `json:",omitempty"`
 	Mode
 }
 
@@ -102,7 +103,7 @@ type Resize struct {
 	Resize Screen `json:"resize"`
 }
 
-// Bound the dimensions before multiplying. H.264 4:2:0 needs even edges and
+// Bound the dimensions before multiplying. Video in 4:2:0 needs even edges and
 // the native decoder limits the total surface to 16 megapixels.
 const MaxEdge = 5120
 

@@ -29,7 +29,7 @@ type streamOutput struct {
 	repair       func([]byte, time.Duration) error
 	cursor       func(int, int)
 	still        func([]byte)
-	retina       bool
+	retina, hevc bool
 	resize       <-chan protocol.Screen
 	resized      func(protocol.Screen)
 	tile         func(int, []byte)
@@ -39,14 +39,22 @@ type streamOutput struct {
 
 const playoutDelayURI = protocol.DelayURI
 
-func newPeer(ip net.IP) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, *webrtc.RTPSender, *webrtc.DataChannel, error) {
+var errHEVC = errors.New("HEVC hardware encoder unavailable")
+
+func newPeer(ip net.IP, hevc bool) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, *webrtc.RTPSender, *webrtc.DataChannel, error) {
 	var engine webrtc.MediaEngine
 	codec := webrtc.RTPCodecCapability{
 		MimeType: webrtc.MimeTypeH264, ClockRate: 90000,
 		SDPFmtpLine:  "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e033",
 		RTCPFeedback: []webrtc.RTCPFeedback{{Type: "ccm", Parameter: "fir"}, {Type: "goog-remb"}},
 	}
-	if err := engine.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: codec, PayloadType: 106}, webrtc.RTPCodecTypeVideo); err != nil {
+	pt := webrtc.PayloadType(106)
+	if hevc {
+		codec.MimeType = webrtc.MimeTypeH265
+		codec.SDPFmtpLine = ""
+		pt = 116
+	}
+	if err := engine.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: codec, PayloadType: pt}, webrtc.RTPCodecTypeVideo); err != nil {
 		return nil, nil, nil, nil, err
 	}
 	if err := engine.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: playoutDelayURI}, webrtc.RTPCodecTypeVideo); err != nil {
@@ -122,7 +130,7 @@ func negotiate(ctx context.Context, c *websocket.Conn, pc *webrtc.PeerConnection
 }
 
 func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.Conn, s *session, ip net.IP) error {
-	pc, track, sender, dc, err := newPeer(ip)
+	pc, track, sender, dc, err := newPeer(ip, s.hevc)
 	if err != nil {
 		log.Print(err)
 		return errors.New("Could not initialize WebRTC.")
@@ -146,7 +154,7 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 	})
 	if err = negotiate(ctx, c, pc); err != nil {
 		log.Print(err)
-		return errors.New("WebRTC negotiation failed. Check H.264 support on the viewer.")
+		return errors.New("WebRTC negotiation failed. Check video codec support on the viewer.")
 	}
 	// The pairing socket also accepts a live playback preference.
 	extend := func() { c.SetReadDeadline(time.Now().Add(16 * time.Second)) }
@@ -191,7 +199,7 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 	}
 
 	defer cancel()
-	out := &streamOutput{still: details.publish, retina: s.Retina, resize: resize}
+	out := &streamOutput{still: details.publish, retina: s.Retina, hevc: s.hevc, resize: resize}
 	out.kbps.Store(initialRate(s.mode))
 	var q *tileQueue
 	if s.regions {
@@ -227,7 +235,11 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 	}
 	desktopDelay, _ := (rtp.PlayoutDelayExtension{MinDelay: 2, MaxDelay: 6}).Marshal()
 	videoDelay, _ := (rtp.PlayoutDelayExtension{MinDelay: 6, MaxDelay: 12}).Marshal()
-	packetizer := &codecs.H264Payloader{}
+	var packetizer rtp.Payloader = &codecs.H264Payloader{}
+	if s.hevc {
+		// Send VPS/SPS/PPS separately at each sync frame, including after resize.
+		packetizer = &codecs.H265Payloader{SkipAggregation: true}
+	}
 	seq := rtp.NewRandomSequencer()
 	var first sync.Once
 	started := make(chan struct{})
@@ -316,12 +328,19 @@ func (h *host) run(ctx context.Context, cancel context.CancelFunc, c *websocket.
 			return errors.New("Display disconnected.")
 		case err := <-done:
 			if err != nil && ctx.Err() == nil {
+				if errors.Is(err, errHEVC) && s.hevc {
+					// Signal the codec failure before closing the peer. Other
+					// capture errors (including permissions) must not retry.
+					c.SetWriteDeadline(time.Now().Add(3 * time.Second))
+					c.WriteJSON(map[string]any{"error": err.Error(), "retryH264": true})
+					return nil
+				}
 				log.Printf("Display %d: %v", s.Slot, err)
 				return err
 			}
 			return errors.New("Display disconnected.")
 		case <-timeout.C:
-			return errors.New("No video received. Check the host's display permissions and H.264 encoder.")
+			return errors.New("No video received. Check the host's display permissions and video encoder.")
 		case <-ping.C:
 			if c.WriteControl(websocket.PingMessage, nil, time.Now().Add(3*time.Second)) != nil {
 				return nil

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,6 +46,8 @@ func TestFullscreenVideo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hw, ok := dec.(interface{ SupportsHEVC() bool })
+	hevc := h.cfg.HEVC && ok && hw.SupportsHEVC()
 	d := viewer.NewDisplay(protocol.Desktop)
 	req := request{Code: info.Code, Mode: modes[5], Regions: true}
 	done := make(chan error, 1)
@@ -69,12 +72,15 @@ func TestFullscreenVideo(t *testing.T) {
 				}
 				got := u.Frame.Size
 				u.Frame.Close()
-				if got != macVideoMode(want) {
+				if got != macVideoMode(want, hevc) {
 					continue
 				}
 				active := h.status().Displays
 				if len(active) != 1 || active[0].mode != want || id != 0 && active[0].ID != id {
 					t.Fatal("lost display identity or size")
+				}
+				if strings.HasPrefix(active[0].Encoder, "HEVC") != hevc || strings.HasPrefix(d.Stats().Decoder, "HEVC") != hevc {
+					t.Fatalf("codec mismatch: %s, %s", active[0].Encoder, d.Stats().Decoder)
 				}
 				id = active[0].ID
 				t.Log("decoded", got, d.Stats().Decoder)
@@ -97,7 +103,10 @@ func TestMacVideoMode(t *testing.T) {
 		{mode{Width: 2580, Height: 4112}, mode{Width: 2570, Height: 4096}},
 		{mode{Width: 5120, Height: 2880}, mode{Width: 4096, Height: 2304}},
 	} {
-		got := macVideoMode(tc.desktop)
+		if got := macVideoMode(tc.desktop, true); got != tc.desktop {
+			t.Fatalf("HEVC scaled %v to %v", tc.desktop, got)
+		}
+		got := macVideoMode(tc.desktop, false)
 		if got != tc.video {
 			t.Fatalf("desktop %v got %v, want %v", tc.desktop, got, tc.video)
 		}

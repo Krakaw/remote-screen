@@ -38,6 +38,14 @@ func peer(loopback bool) (*webrtc.PeerConnection, error) {
 	return webrtc.NewAPI(webrtc.WithSettingEngine(s), webrtc.WithMediaEngine(&m), webrtc.WithInterceptorRegistry(reg)).NewPeerConnection(webrtc.Configuration{})
 }
 
+// Only native hardware decoders opt into HEVC. Other viewers keep the
+// original H.264 offer and may still use the software decoder.
+type hevcDecoder interface {
+	SupportsHEVC() bool
+	SetHEVC(bool)
+}
+
+var errRetryH264 = errors.New("HEVC unavailable, retrying with H.264")
 var errDisconnected = errors.New("Display disconnected")
 
 type session struct {
@@ -60,8 +68,14 @@ func (s *session) fail(err error) {
 }
 
 func hostMessage(data []byte) error {
-	var status struct{ Error string }
+	var status struct {
+		Error     string
+		RetryH264 bool
+	}
 	if json.Unmarshal(data, &status) == nil && status.Error != "" && len(status.Error) < 512 {
+		if status.RetryH264 {
+			return errRetryH264
+		}
 		return errors.New(status.Error)
 	}
 	return errDisconnected
@@ -70,9 +84,23 @@ func hostMessage(data []byte) error {
 // Run owns networking and decoding for one connection. Poll the display on
 // the UI thread, cancel to disconnect, then release its retained surfaces.
 func Run(parent context.Context, e Endpoint, pin string, req protocol.Request, decoder Decoder, d *Display) error {
+	defer decoder.Close()
+	hw, ok := decoder.(hevcDecoder)
+	req.HEVC = ok && hw.SupportsHEVC()
+	err := runSession(parent, e, pin, req, decoder, d)
+	if !req.HEVC || !errors.Is(err, errRetryH264) || parent.Err() != nil {
+		return err
+	}
+	// Only retry a codec failure, once, against the same verified host.
+	// The new peer restarts pointer serials and may use a different tile grid.
+	d.resetStream()
+	req.HEVC = false
+	return runSession(parent, e, pin, req, decoder, d)
+}
+
+func runSession(parent context.Context, e Endpoint, pin string, req protocol.Request, decoder Decoder, d *Display) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	defer decoder.Close()
 	ws, err := e.pair(ctx, pin, req)
 	if err != nil {
 		return err
@@ -99,7 +127,7 @@ func Run(parent context.Context, e Endpoint, pin string, req protocol.Request, d
 	overlay := newOverlays(d)
 	var workers sync.WaitGroup
 	workers.Go(func() { overlay.run(ctx) })
-	workers.Go(func() { s.decode(decoder) })
+
 	// The select loop starts the only track reader. Pion callbacks never add
 	// workers during shutdown or access a renderer after it has been released.
 	tracks := make(chan *webrtc.TrackRemote, 1)
@@ -194,11 +222,17 @@ func Run(parent context.Context, e Endpoint, pin string, req protocol.Request, d
 		case err := <-s.problems:
 			return err
 		case t := <-tracks:
-			if s.ssrc.Load() != 0 || !strings.EqualFold(t.Codec().MimeType, webrtc.MimeTypeH264) {
-				return errors.New("Expected one H.264 track")
+			hevc := strings.EqualFold(t.Codec().MimeType, webrtc.MimeTypeH265)
+			avc := strings.EqualFold(t.Codec().MimeType, webrtc.MimeTypeH264)
+			if s.ssrc.Load() != 0 || (!avc && !(hevc && req.HEVC && ws.info.HEVC)) {
+				return errors.New("Unexpected video track")
 			}
+			if hw, ok := decoder.(hevcDecoder); ok {
+				hw.SetHEVC(hevc)
+			}
+			workers.Go(func() { s.decode(decoder, hevc) })
 			s.ssrc.Store(uint32(t.SSRC()))
-			workers.Go(func() { s.receive(t) })
+			workers.Go(func() { s.receive(t, hevc) })
 		case <-timeout.C:
 			if d.Stats().Size.Width == 0 {
 				return errors.New("No decoded frame. Check host capture and UDP ports 8485–8500")
@@ -267,8 +301,8 @@ func (s *session) requestKey() {
 	_ = s.pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: s.ssrc.Load()}})
 }
 
-func (s *session) receive(t *webrtc.TrackRemote) {
-	var a assembler
+func (s *session) receive(t *webrtc.TrackRemote, hevc bool) {
+	a := assembler{hevc: hevc}
 	var playout clock
 	var previous time.Time
 	var stamp uint32
@@ -372,7 +406,7 @@ func (s *session) receive(t *webrtc.TrackRemote) {
 	}
 }
 
-func (s *session) decode(dec Decoder) {
+func (s *session) decode(dec Decoder, hevc bool) {
 	waiting := false
 	failures := 0
 	for {
@@ -391,7 +425,11 @@ func (s *session) decode(dec Decoder) {
 				s.reset.Store(true)
 				s.requestKey()
 				if failures >= 7 || errors.Is(err, io.ErrClosedPipe) {
-					s.fail(fmt.Errorf("H.264 decoder stopped: %w", err))
+					if hevc {
+						s.fail(errRetryH264)
+					} else {
+						s.fail(fmt.Errorf("H.264 decoder stopped: %w", err))
+					}
 					return
 				}
 				continue

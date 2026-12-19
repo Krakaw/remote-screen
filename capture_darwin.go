@@ -5,12 +5,13 @@ package main
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
 #cgo LDFLAGS: -framework Foundation -framework ScreenCaptureKit -framework CoreImage -framework CoreGraphics -framework VideoToolbox -framework CoreMedia -framework CoreVideo
+int hardwareHEVCEncoder(void);
 void emitTile(int id, void *data, int length);
 void stopDisplay(void);
 int selectDisplayMode(unsigned int id, int width, int height, int retina);
 void resizeDisplay(int width, int height, int retina, int videoWidth, int videoHeight);
 void controlEncoder(int kbps, int key);
-int runDisplay(int slot,int width,int height,int demo,int kbps,int maxEdge);
+int runDisplay(int slot,int width,int height,int demo,int kbps,int maxEdge,int hevc);
 */
 import "C"
 
@@ -29,6 +30,8 @@ import (
 
 	"remote-screen/internal/protocol"
 )
+
+func hasHEVCEncoder() bool { return C.hardwareHEVCEncoder() != 0 }
 
 // Each child owns exactly one capture. Scan synchronously while the
 // CVPixelBuffer is locked. No pointer into the buffer survives this call.
@@ -67,7 +70,10 @@ func scanRegions(base unsafe.Pointer, stride, height C.int) {
 // VideoToolbox can accept a wider H.264 session but fail on the first
 // frame. Keep the desktop at the requested backing size and scale only
 // ScreenCaptureKit's video output. Round the shorter edge to an even size.
-func macVideoMode(m mode) mode {
+func macVideoMode(m mode, hevc bool) mode {
+	if hevc {
+		return m
+	}
 	const limit = 4096
 	if edge := max(m.Width, m.Height); edge > limit {
 		m.Width = (m.Width*limit + edge) / (2 * edge) * 2
@@ -119,6 +125,7 @@ func captureChild() bool {
 	if slot < 1 || slot > maxDisplays || max(width, height) > 4096 || !screen.Valid() || kbps < 900 || kbps > 30000 {
 		os.Exit(2)
 	}
+	hevc := os.Getenv("REMOTE_SCREEN_HEVC") == "true"
 	go func() {
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
@@ -129,7 +136,7 @@ func captureChild() bool {
 					if next.Retina && demo != 1 {
 						retina = 1
 					}
-					video := macVideoMode(next.Mode)
+					video := macVideoMode(next.Mode, hevc)
 					C.resizeDisplay(C.int(next.Width), C.int(next.Height), retina, C.int(video.Width), C.int(video.Height))
 				}
 				continue
@@ -144,7 +151,11 @@ func captureChild() bool {
 		time.Sleep(2 * time.Second)
 		os.Exit(0)
 	}()
-	os.Exit(int(C.runDisplay(C.int(slot), C.int(width), C.int(height), C.int(demo), C.int(kbps), protocol.MaxEdge)))
+	var codec C.int
+	if hevc {
+		codec = 1
+	}
+	os.Exit(int(C.runDisplay(C.int(slot), C.int(width), C.int(height), C.int(demo), C.int(kbps), protocol.MaxEdge, codec)))
 	return true
 }
 
@@ -168,7 +179,7 @@ func macCapture(ctx context.Context, slot int, m mode, out *streamOutput, demo s
 	initial := out.kbps.Load()
 	cmd := exec.CommandContext(ctx, path, "--display-child", strconv.Itoa(slot), strconv.Itoa(m.Width), strconv.Itoa(m.Height), demo, strconv.Itoa(int(initial)))
 	// A host already running during an upgrade only understands video and cursor.
-	cmd.Env = append(os.Environ(), "REMOTE_SCREEN_DETAIL=1")
+	cmd.Env = append(os.Environ(), "REMOTE_SCREEN_DETAIL=1", "REMOTE_SCREEN_HEVC="+strconv.FormatBool(out.hevc))
 	if out.tile != nil {
 		cmd.Env = append(cmd.Env, "REMOTE_SCREEN_REGIONS=1")
 	}
@@ -224,6 +235,9 @@ func macCapture(ctx context.Context, slot int, m mode, out *streamOutput, demo s
 	err = readMacStream(stdout, m, out)
 	cancel()
 	waitErr := cmd.Wait()
+	if out.hevc && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 3 {
+		return errHEVC
+	}
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
 		log.Print(err)
 	}
@@ -236,7 +250,7 @@ func macCapture(ctx context.Context, slot int, m mode, out *streamOutput, demo s
 // A complete access unit has one timestamp. Cursor events share the local
 // helper pipe, but have their own unordered channel on the network.
 func readMacStream(r io.Reader, m mode, out *streamOutput) error {
-	videoMode := macVideoMode(m)
+	videoMode := macVideoMode(m, out.hevc)
 	reader := bufio.NewReader(r)
 	for {
 		line, err := reader.ReadString('\n')
@@ -255,7 +269,7 @@ func readMacStream(r io.Reader, m mode, out *streamOutput) error {
 				return errors.New("invalid capture geometry")
 			}
 			m = next.Mode
-			videoMode = macVideoMode(m)
+			videoMode = macVideoMode(m, out.hevc)
 			if out.resized != nil {
 				out.resized(next)
 			}
@@ -263,6 +277,11 @@ func readMacStream(r io.Reader, m mode, out *streamOutput) error {
 			encoder := "VideoToolbox (software)"
 			if a == 1 {
 				encoder = "VideoToolbox (hardware)"
+			}
+			if out.hevc {
+				encoder = "HEVC · " + encoder
+			} else {
+				encoder = "H.264 · " + encoder
 			}
 			out.info(m, encoder)
 		case "cursor":

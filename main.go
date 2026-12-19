@@ -41,6 +41,7 @@ type settings struct {
 	Platform    string
 	Demo        bool
 	LiveResize  bool
+	HEVC        bool
 }
 
 // AppKit requires its event loop on the process main thread.
@@ -159,7 +160,7 @@ func startHost(opts hostOptions) (*runningHost, error) {
 		public.Close()
 		return nil, err
 	}
-	cfg := settings{Platform: runtime.GOOS, Demo: opts.demo, LiveResize: runtime.GOOS == "darwin"}
+	cfg := settings{Platform: runtime.GOOS, Demo: opts.demo, LiveResize: runtime.GOOS == "darwin", HEVC: hasHEVCEncoder()}
 	source := capture
 	if opts.demo {
 		source = pattern
@@ -288,7 +289,7 @@ func (h *host) viewer() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /stream", h.stream)
 	m.HandleFunc("GET /mode", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(settings{Demo: h.cfg.Demo, Platform: h.cfg.Platform, LiveResize: h.cfg.LiveResize})
+		json.NewEncoder(w).Encode(settings{Demo: h.cfg.Demo, Platform: h.cfg.Platform, LiveResize: h.cfg.LiveResize, HEVC: h.cfg.HEVC})
 	})
 	return h.site(m)
 }

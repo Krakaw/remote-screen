@@ -41,7 +41,9 @@ Move the viewing computer's mouse to reveal controls. The host pointer appears s
 
 Use **Smooth video** for sustained playback on uneven Wi-Fi. It targets 75 ms of buffering. **Desktop** targets 30 ms for quicker interaction. **Auto** switches based on sustained motion. Stable 256-pixel tiles sharpen independently as lossless updates arrive. A still desktop can show zero fps.
 
-Diagnostics show submissions to the renderer, H.264 bitrate, queue depth, decoder, decode time, loss and tile coverage. Receive-to-submit measures time from the last packet of a frame until the viewer selects it for rendering. On macOS, receive-to-display uses Metal’s presentation timestamp and includes the wait for display. These figures exclude capture, encoding and network transit. A dash means a sample is unavailable.
+On a Mac, press **D** and check **Decoder** and **Video size**. With compatible Mac hardware, the desktop apps select HEVC automatically and send the full Retina pixel dimensions. The viewer can reconnect once with H.264 if HEVC fails. This can briefly remove the virtual display. The `-software` option always uses H.264.
+
+Diagnostics show submissions to the renderer, video bitrate, queue depth, decoder, decode time, loss and tile coverage. Receive-to-submit measures time from the last packet of a frame until the viewer selects it for rendering. On macOS, receive-to-display uses Metal’s presentation timestamp and includes the wait for display. These figures exclude capture, encoding and network transit. A dash means a sample is unavailable.
 
 ## Troubleshooting
 

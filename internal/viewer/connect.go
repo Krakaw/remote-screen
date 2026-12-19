@@ -116,6 +116,7 @@ type HostInfo struct {
 	Platform   string
 	Demo       bool
 	LiveResize bool
+	HEVC       bool
 }
 
 func (e Endpoint) info(ctx context.Context, cfg *tls.Config) (HostInfo, error) {
@@ -155,6 +156,7 @@ func (e Endpoint) pair(ctx context.Context, pin string, request protocol.Request
 	if err != nil {
 		return nil, err
 	}
+	request.HEVC = request.HEVC && info.HEVC && info.Platform == "darwin"
 	if info.Platform != "darwin" || info.Demo || request.Width < 2560 {
 		request.Retina = false
 	}

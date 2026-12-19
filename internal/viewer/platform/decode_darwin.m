@@ -6,7 +6,7 @@
 typedef struct {
     VTDecompressionSessionRef session;
     CMVideoFormatDescriptionRef format;
-    BOOL software, hardware;
+    BOOL software, hardware, hevc;
 } Decoder;
 
 typedef struct {
@@ -31,6 +31,17 @@ static void reset(Decoder *d) {
         d->format = NULL;
     }
 }
+int supportsHEVC(void *ptr) {
+    Decoder *d = ptr;
+    return d && !d->software && VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC);
+}
+void selectHEVC(void *ptr, int enable) {
+    Decoder *d = ptr;
+    if (d && d->hevc != enable) {
+        reset(d);
+        d->hevc = enable;
+    }
+}
 void closeDecoder(void *ptr) {
     if (ptr) {
         reset(ptr);
@@ -49,7 +60,9 @@ static void decoded(void *ctx, void *ref, OSStatus status, VTDecodeInfoFlags fla
 
 static OSStatus configure(Decoder *d, const uint8_t **params, size_t *lengths) {
     CMVideoFormatDescriptionRef f = NULL;
-    OSStatus err = CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, 2, params, lengths, 4, &f);
+    OSStatus err = d->hevc
+        ? CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, 3, params, lengths, 4, NULL, &f)
+        : CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, 2, params, lengths, 4, &f);
     if (err)
         return err;
     if (d->session && CMFormatDescriptionEqual(f, d->format)) {
@@ -63,10 +76,9 @@ static OSStatus configure(Decoder *d, const uint8_t **params, size_t *lengths) {
     }
     reset(d);
     d->format = f;
-    NSDictionary *spec = @{
-        (__bridge NSString *)
-        kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder : @(!d->software)
-    };
+    NSDictionary *spec = d->hevc
+        ? @{(__bridge NSString *)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder : @YES}
+        : @{(__bridge NSString *)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder : @(!d->software)};
     NSDictionary *attrs = @{
         (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
         (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{},
@@ -97,8 +109,8 @@ int decodeFrame(void *ptr, void *data, int length, void **out, int *w, int *h, i
         if (!d || length < 5)
             return -1;
         uint8_t *bytes = data;
-        const uint8_t *params[2] = {0};
-        size_t lengths[2] = {0};
+        const uint8_t *params[3] = {0};
+        size_t lengths[3] = {0};
         int first = -1;
         for (int offset = 0; offset < length;) {
             if (length - offset < 5 || memcmp(bytes + offset, "\0\0\0\1", 4) != 0)
@@ -108,17 +120,20 @@ int decodeFrame(void *ptr, void *data, int length, void **out, int *w, int *h, i
                 end++;
             if (end + 4 > length)
                 end = length;
-            int type = bytes[begin] & 31;
-            if (type == 7 || type == 8) {
-                params[type - 7] = bytes + begin;
-                lengths[type - 7] = end - begin;
-            } else if ((type == 1 || type == 5) && first < 0)
+            if (d->hevc && end - begin < 3) return -1;
+            int type = d->hevc ? (bytes[begin] >> 1) & 63 : bytes[begin] & 31;
+            int index = type - (d->hevc ? 32 : 7); // VPS/SPS/PPS or SPS/PPS
+            if (index >= 0 && index < (d->hevc ? 3 : 2)) {
+                params[index] = bytes + begin;
+                lengths[index] = end - begin;
+            } else if (first < 0 && (d->hevc ? type <= 31 : type == 1 || type == 5)) {
                 first = offset;
+            }
             uint32_t size = CFSwapInt32HostToBig(end - begin);
             memcpy(bytes + offset, &size, 4);
             offset = end;
         }
-        if (params[0] && params[1]) {
+        if (params[0] && params[1] && (!d->hevc || params[2])) {
             OSStatus err = configure(d, params, lengths);
             if (err)
                 return err;

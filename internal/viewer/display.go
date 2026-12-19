@@ -105,6 +105,21 @@ func (d *Display) Stats() Stats {
 func (d *Display) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.clearFrames()
+}
+
+func (d *Display) resetStream() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.clearFrames()
+	d.havePointer = false
+	d.pointer = protocol.Pointer{X: -1, Y: -1}
+	d.reset, d.resizePending = true, false
+	d.stats = Stats{Preference: d.stats.Preference, Mode: protocol.Desktop}
+	d.submitted, d.decoded, d.packets, d.bytes, d.lost = 0, 0, 0, 0, 0
+}
+
+func (d *Display) clearFrames() {
 	for _, f := range d.frames {
 		f.Close()
 	}

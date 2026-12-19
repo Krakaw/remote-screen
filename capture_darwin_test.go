@@ -21,7 +21,7 @@ func TestMacStream(t *testing.T) {
 	var events []string
 	out := &streamOutput{
 		info: func(m mode, encoder string) {
-			if m != modes[0] || encoder != "VideoToolbox (hardware)" {
+			if m != modes[0] || encoder != "H.264 · VideoToolbox (hardware)" {
 				t.Fatalf("wrong mode or encoder: %v %v", m, encoder)
 			}
 			events = append(events, "info")

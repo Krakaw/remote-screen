@@ -324,3 +324,66 @@ func TestFullscreenScaleChange(t *testing.T) {
 		t.Fatal("failed to restore windowed scale")
 	}
 }
+
+func TestHEVCAssembler(t *testing.T) {
+	var au []byte
+	for _, k := range []byte{32, 33, 34, 19} {
+		au = append(au, 0, 0, 0, 1, k<<1, 1, 42)
+	}
+	au = append(au, bytes.Repeat([]byte{123}, 210)...)
+	pieces := (&codecs.H265Payloader{SkipAggregation: true}).Payload(44, au)
+	if len(pieces) < 6 {
+		t.Fatal("missing fragments")
+	}
+	now := time.Now()
+	a := assembler{hevc: true}
+	packet := func(i int) *rtp.Packet {
+		return &rtp.Packet{Header: rtp.Header{Timestamp: 10, SequenceNumber: uint16(65534 + i), Marker: i == len(pieces)-1}, Payload: pieces[i]}
+	}
+	// Missing middle FU, then restart with reordered parameter sets.
+	for i := range pieces {
+		if i != 4 {
+			if frames, _ := a.push(packet(i), now); len(frames) != 0 {
+				t.Fatal("emitted partial frame")
+			}
+		}
+	}
+	if !a.expired(now.Add(time.Second), 30*time.Millisecond) {
+		t.Fatal("missing FU did not expire")
+	}
+	for _, i := range []int{1, 0, 3, 2} {
+		a.push(packet(i), now)
+	}
+	for i := 4; i < len(pieces); i++ {
+		frames, lost := a.push(packet(i), now)
+		if lost != 0 {
+			t.Fatal("lost valid fragment")
+		}
+		if i == len(pieces)-1 && (len(frames) != 1 || !frames[0].key || !bytes.Equal(frames[0].data, au)) {
+			t.Fatal("incorrect reassembled HEVC frame")
+		}
+	}
+	for _, bad := range [][]byte{{98, 1, 0x53, 3}, {98, 1, 0xd3, 4}, {98, 1, 0x93}, {96, 1, 1}, {64, 0, 2}, {0x80, 1, 1}, {1}, nil} {
+		a.reset()
+		if a.add(bad) {
+			t.Fatalf("accepted invalid HEVC packet %v", bad)
+		}
+	}
+	a.reset()
+	if !a.add([]byte{98, 1, 0x93, 42}) || a.add([]byte{98, 1, 0x54, 42}) {
+		t.Fatal("FU type mismatch")
+	}
+	a.reset()
+	for i := range 3 {
+		p := packet(i)
+		if i == 2 {
+			p.Payload = []byte{38, 1, 3}
+			p.Marker = true
+			if frames, lost := a.push(p, now); len(frames) > 0 || lost == 0 {
+				t.Fatal("accepted IDR without PPS")
+			}
+		} else {
+			a.push(p, now)
+		}
+	}
+}

@@ -68,14 +68,37 @@ static BOOL setMonitorMode(int w, int h, BOOL retina) {
     return YES;
 }
 
-// VideoToolbox outputs AVCC. WebRTC's H.264 payloader expects Annex B with
-// parameter sets before each IDR, including a refresh requested by the browser.
+int hardwareHEVCEncoder(void) {
+    @autoreleasepool {
+        CFArrayRef list = NULL;
+        if (VTCopyVideoEncoderList(NULL, &list)) return 0;
+        for (NSDictionary *entry in CFBridgingRelease(list)) {
+            if ([entry[(__bridge NSString *)kVTVideoEncoderList_CodecType] unsignedIntValue] == kCMVideoCodecType_HEVC &&
+                [entry[(__bridge NSString *)kVTVideoEncoderList_IsHardwareAccelerated] boolValue]) return 1;
+        }
+        return 0;
+    }
+}
+
+// Each helper has one negotiated codec. Exit 3 lets the parent distinguish
+// a failed HEVC session from a display or Screen Recording error.
+static BOOL useHEVC;
+static void encoderFailed(void) { exit(useHEVC ? 3 : 1); }
+
+// VideoToolbox outputs length-prefixed NAL units. Both RTP payloaders need
+// Annex B with the current parameter sets before every random access frame.
+static OSStatus parameterSet(CMFormatDescriptionRef format, size_t index, const uint8_t **bytes,
+                             size_t *length, size_t *count, int *header) {
+    if (useHEVC)
+        return CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(format,index,bytes,length,count,header);
+    return CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format,index,bytes,length,count,header);
+}
 static const uint8_t prefix[] = {0, 0, 0, 1};
 static char repairFrame;
 static void compressed(void *ctx, void *ref, OSStatus status, VTEncodeInfoFlags flags,
                        CMSampleBufferRef sample) {
     @autoreleasepool {
-        if (status != noErr) { NSLog(@"H.264 encoding failed: %d", status); exit(1); }
+        if (status != noErr) { NSLog(@"Video encoding failed: %d", status); encoderFailed(); }
         if (!sample || !CMSampleBufferDataIsReady(sample)) return;
         CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(sample);
         CMBlockBufferRef data = CMSampleBufferGetDataBuffer(sample);
@@ -86,11 +109,11 @@ static void compressed(void *ctx, void *ref, OSStatus status, VTEncodeInfoFlags 
         if (sync) {
             size_t count = 0;
             int header = 0;
-            if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, 0, NULL, NULL, &count, &header) || header != 4) exit(1);
+            if (parameterSet(format, 0, NULL, NULL, &count, &header) || header != 4 || count < (useHEVC ? 3 : 2)) encoderFailed();
             for (size_t i=0; i<count; i++) {
                 const uint8_t *bytes;
                 size_t len;
-                if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, i, &bytes, &len, NULL, NULL)) exit(1);
+                if (parameterSet(format, i, &bytes, &len, NULL, NULL)) encoderFailed();
                 [frame appendBytes:prefix length:4];
                 [frame appendBytes:bytes length:len];
             }
@@ -149,29 +172,36 @@ static void setRate(int kbps) {
     currentRate = kbps;
     OSStatus status = VTSessionSetProperty(encoder, kVTCompressionPropertyKey_AverageBitRate,
                                            (__bridge CFNumberRef)@(kbps * 1000));
-    if (status) { NSLog(@"Cannot update bitrate: %d", status); exit(1); }
+    if (status) { NSLog(@"Cannot update bitrate: %d", status); encoderFailed(); }
 }
 
 static void createEncoder(int width, int height, int kbps) {
     NSString *hardware = (__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder;
     NSString *lowDelay = (__bridge NSString *)kVTVideoEncoderSpecification_EnableLowLatencyRateControl;
     BOOL hardwareRequired = NO;
-    for (NSDictionary *spec in @[@{hardware:@YES, lowDelay:@YES}, @{hardware:@YES}, @{}]) {
-        OSStatus status = VTCompressionSessionCreate(NULL, width, height, kCMVideoCodecType_H264,
+    // HEVC uses standard real-time rate control. The H.264 low-delay
+    // configuration queues substantially more frames with HEVC on M4.
+    NSArray *specs = useHEVC ? @[@{hardware:@YES}] : @[@{hardware:@YES, lowDelay:@YES}, @{hardware:@YES}, @{}];
+    CMVideoCodecType codec = useHEVC ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264;
+    for (NSDictionary *spec in specs) {
+        OSStatus status = VTCompressionSessionCreate(NULL, width, height, codec,
             (__bridge CFDictionaryRef)spec, NULL, NULL, compressed, NULL, &encoder);
         if (!status) { hardwareRequired = [spec[hardware] boolValue]; break; }
     }
-    if (!encoder) { NSLog(@"No VideoToolbox H.264 encoder available"); exit(1); }
+    if (!encoder) { NSLog(@"No compatible VideoToolbox encoder available"); encoderFailed(); }
     VTSessionSetProperty(encoder, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
     VTSessionSetProperty(encoder, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
-    if (VTSessionSetProperty(encoder, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel))
+    if (useHEVC) {
+        if (VTSessionSetProperty(encoder, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel))
+            encoderFailed();
+    } else if (VTSessionSetProperty(encoder, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel))
         VTSessionSetProperty(encoder, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel);
     VTSessionSetProperty(encoder, kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFNumberRef)@60);
     VTSessionSetProperty(encoder, kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFNumberRef)@120);
     VTSessionSetProperty(encoder, kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, (__bridge CFNumberRef)@3);
     controlEncoder(kbps, 1);
     setRate(kbps);
-    if (VTCompressionSessionPrepareToEncodeFrames(encoder)) exit(1);
+    if (VTCompressionSessionPrepareToEncodeFrames(encoder)) encoderFailed();
     CFTypeRef active = NULL;
     VTSessionCopyProperty(encoder, kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, NULL, &active);
     printf("encoder %d 0\n", hardwareRequired || (active && CFEqual(active, kCFBooleanTrue)));
@@ -208,7 +238,7 @@ static void encode(CVPixelBufferRef pixels, CMTime pts, BOOL repair) {
     previous=pts;
     OSStatus err = VTCompressionSessionEncodeFrame(encoder, pixels, pts, CMTimeMake(1,60),
         (__bridge CFDictionaryRef)options, repair ? &repairFrame : NULL, NULL);
-    if (err) { NSLog(@"Cannot submit frame: %d", err); exit(1); }
+    if (err) { NSLog(@"Cannot submit frame: %d", err); encoderFailed(); }
 }
 
 static void updatePointer(int x, int y) {
@@ -591,7 +621,8 @@ static void startStream(int width, int height, int attempts) {
     }];
 }
 
-int runDisplay(int slot, int width, int height, int demo, int kbps, int maxEdge) {
+int runDisplay(int slot, int width, int height, int demo, int kbps, int maxEdge, int hevc) {
+    useHEVC = hevc;
     @autoreleasepool {
         enableRegions = [NSProcessInfo.processInfo.environment[@"REMOTE_SCREEN_REGIONS"] isEqual:@"1"];
         enableDetail = getenv("REMOTE_SCREEN_DETAIL") != NULL;
