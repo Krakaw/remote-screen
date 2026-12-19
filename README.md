@@ -231,3 +231,16 @@ python3 scripts/test-viewer.py ./dist/remote-screen
 The Python check runs both roles over loopback in Desktop and Smooth video modes, then checks that each slot is released. On Windows use `.\dist\remote-screen.exe`. The Go and browser suites cover pairing, WebRTC transport, cursor updates, adaptive playback, diagnostics and lossless tiles.
 
 Use `go test -race ./...` where supported. To include the GStreamer encoding smoke test, set `TEST_GST=1` on Windows or Linux. On macOS with GStreamer.framework installed, run `TEST_GST=1 go test -tags gsttest ./...`.
+
+### Publish a release
+
+Push a new version tag on the commit you want to ship. For example, to release version 1.0.1 from the current commit, run
+
+```sh
+git tag -a v1.0.1 -m "Remote Screen 1.0.1"
+git push origin v1.0.1
+```
+
+The [Release workflow](https://github.com/Krakaw/remote-screen/actions/workflows/release.yml) runs the Go and browser tests, builds all three ZIPs with `make dist` and publishes them with `SHA256SUMS.txt` and generated release notes. The Mac app uses the numeric part of the tag for its bundle version. The signing and [installation requirements](#install) still apply.
+
+Use a tag such as `v1.1.0-rc.1` for a prerelease. The website and README download buttons keep pointing to the latest stable release. To test packaging without publishing, choose **Actions → Release → Run workflow**. Manual runs produce a `release-assets` artifact with a test bundle version of `0.0.0`.

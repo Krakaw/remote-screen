@@ -28,6 +28,10 @@ for arch in arm64 x86_64; do lipo -archs "$exe" | grep -qw "$arch"; done
 swift macos/icon.swift "$stage/app.iconset"
 iconutil -c icns "$stage/app.iconset" -o "$contents/Resources/app.icns"
 cp macos/Info.plist "$contents/"
+if [[ -n "${RELEASE_VERSION:-}" ]]; then
+  plutil -replace CFBundleShortVersionString -string "$RELEASE_VERSION" "$contents/Info.plist"
+  plutil -replace CFBundleVersion -string "$RELEASE_VERSION" "$contents/Info.plist"
+fi
 plutil -lint "$contents/Info.plist"
 "$stage/package" prepare "$stage"
 codesign --force --sign "${CODESIGN_IDENTITY:--}" "$stage/$app"
