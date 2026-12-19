@@ -28,7 +28,7 @@ header, footer { height: 88px; justify-content: space-between; font-size: 15px; 
 nav, footer { gap: clamp(19px, 3vw, 38px) }
 .repo { padding: 9px 14px; border: 1px solid var(--line); border-radius: 24px; gap: 8px }
 .repo svg:last-child, footer svg { width: 15px; height: 15px }
-.repo:hover, .button:hover { border-color: currentColor }
+.repo:hover { border-color: currentColor }
 
 .hero { text-align: center; padding: clamp(36px, 6.4vh, 84px) 0 40px; overflow: hidden }
 h1, h2, h3 { font-weight: 650; line-height: 1.12; letter-spacing: -.032em; text-wrap: balance }
@@ -36,10 +36,25 @@ h1 { font-size: clamp(45px, 7.3vw, 100px); letter-spacing: -.025em; word-spacing
 em { margin-left: .064em; color: #d54a21; font-family: Georgia, "Times New Roman", serif; font-weight: 400; letter-spacing: -.048em; white-space: nowrap }
 .hero p { max-width: 610px; margin: 19px auto 29px; padding: 0 12px; font-size: clamp(18px, 1.55vw, 21px); line-height: 1.45; letter-spacing: -.008em; text-wrap: balance }
 .actions { justify-content: center; gap: 13px }
-.button { padding: 13px 23px; gap: 10px; font-size: 16px; font-weight: 600; letter-spacing: -.015em; border: 1px solid #d6d1c6; border-radius: 32px; background: #fffdf9; box-shadow: 0 2px 3px #35230a09 }
-.primary { background: var(--accent); border-color: var(--accent); color: white; box-shadow: 0 3px 6px #a33c1d21, inset 0 1px #ffffff35 }
-.primary:hover { color: white; background: #ac3413; border-color: #ac3413 }
-figure { position: relative; width: min(850px, 72%); margin: 41px auto 0; isolation: isolate }
+.button {
+  min-width: 152px;
+  justify-content: center;
+  padding: 11px 24px;
+  gap: 12px;
+  font-weight: 600;
+  letter-spacing: -.015em;
+  line-height: 1.25;
+  text-align: left;
+  border-radius: 32px;
+  background: var(--accent);
+  color: white;
+  box-shadow: 0 3px 6px #a33c1d21, inset 0 1px #ffffff35;
+}
+.button:hover { color: white; background: #a83110 }
+.button small { display: block; font-size: 12px; font-weight: 500; margin-top: 1px }
+.resources { margin-top: 17px; color: var(--muted); font-size: 14px }
+.resources a { margin-inline: 6px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #bfb5a7 }
+figure { position: relative; width: min(850px, 72%); margin: 27px auto 0; isolation: isolate }
 figure::before {
   content: "";
   position: absolute;
@@ -80,7 +95,11 @@ kbd { padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line); borde
 .start p:not(.kicker) { color: #d0cdc7; margin-top: 18px }
 .start a:hover { color: white }
 .more { display: inline-flex; font-weight: 600; margin-top: 22px; gap: 7px }
-.installer { min-width: 0; align-self: center }
+.installer { min-width: 0 }
+.installer details { margin-top: 12px; border-color: #56534c }
+.installer summary { font-size: 17px; padding-block: 15px }
+.installer summary:hover, .installer summary::after { color: #ffac84 }
+.installer details p { margin: 0 0 16px }
 fieldset { display: flex; padding: 4px; background: #373632; border-radius: 12px; border: none; min-width: 0 }
 legend, input { position: absolute; clip-path: inset(50%); margin: 0; width: 1px; height: 1px; overflow: hidden }
 label { padding: 9px 0; border-radius: 9px; font-size: 15px; font-weight: 600; text-align: center; flex: 1 }
@@ -133,7 +152,9 @@ footer a { gap: 3px }
   .hero { padding: 38px 0 25px }
   .hero p { max-width: 480px; font-size: 17px; padding-inline: 6%; margin-block: 20px 25px }
   .actions { gap: 9px }
-  .button { padding: 12px 16px; font-size: 14px; gap: 7px }
+  .button { min-width: min(29vw, 130px); padding: 11px 8px; font-size: 14px; gap: 6px }
+  .resources { font-size: 13px }
+  .resources a { margin-inline: 2px }
   figure { width: min(580px, 98%); margin-top: 32px }
   ol, .start, .faq { grid-template-columns: 1fr; gap: 34px }
   ol { margin-top: 30px }
@@ -147,8 +168,9 @@ footer a { gap: 3px }
 }
 
 @media (max-width: 360px) {
-  .button { padding-inline: 12px }
-  .button svg { display: none }
+  .actions { gap: 5px }
+  .button { font-size: 13px; padding-inline: 5px; gap: 4px }
+  .resources { font-size: 12px }
   .brand { font-size: 16px }
 }
 

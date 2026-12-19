@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="177" height="46" viewBox="0 0 177 46">
+  <title>Download Windows for x64</title>
+  <rect width="177" height="46" rx="23" fill="#c4411c"/>
+  <path d="M25 14v12m-5-5 5 5 5-5m-13 6v4h16v-4" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="99.5" y="28" text-anchor="middle" font-family="Arial, sans-serif" font-size="15" font-weight="bold" fill="white">Windows x64</text>
+</svg>

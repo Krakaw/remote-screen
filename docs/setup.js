@@ -10,6 +10,14 @@ function updateShell() {
   label.textContent = 'Copy';
 }
 
+// Keep setup instructions in sync with the chosen download.
+for (const link of document.querySelectorAll('a[data-os]')) {
+  link.addEventListener('click', () => {
+    installer.querySelector(`input[value="${link.dataset.os}"]`).checked = true;
+    updateShell();
+  });
+}
+
 installer.addEventListener('change', updateShell);
 window.addEventListener('pageshow', updateShell);
 

@@ -18,8 +18,7 @@
 </head>
 <body id="top">
   <svg hidden xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
-    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 15v4q0 2 2 2h14q2 0 2-2v-4"/></symbol>
     <symbol id="external" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
     <symbol id="github" viewBox="0 0 24 24">
       <path fill="currentColor" stroke="none" d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.26.8-.58v-2.25c-3.34.72-4.04-1.42-4.04-1.42-.54-1.39-1.33-1.76-1.33-1.76-1.09-.74.09-.73.09-.73 1.2.08 1.84 1.23 1.84 1.23 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.11 3.18a4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.49 5.92.43.37.82 1.11.82 2.24v3.31c0 .32.22.69.82.58A12 12 0 0 0 12 .5Z"/>
@@ -41,9 +40,21 @@
     <section class="hero">
       <h1>One desktop. <em>More room.</em></h1>
       <p>Turn a spare laptop into a second monitor. Connect up to four extra screens over Wi-Fi or Ethernet.</p>
-      <div class="actions">
-        <a class="button primary" href="#setup">Get started <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-        <a class="button" href="https://github.com/Krakaw/remote-screen#quick-start"><svg aria-hidden="true"><use href="#book"/></svg>Read the docs</a>
+      <div class="actions" role="group" aria-label="Download Remote Screen">
+        <a class="button" data-os="mac" href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-macos.zip" aria-label="Download macOS ZIP for Apple silicon and Intel">
+          <svg aria-hidden="true"><use href="#download"/></svg><span>macOS<small>Universal</small></span>
+        </a>
+        <a class="button" data-os="windows" href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-windows-x64.zip" aria-label="Download Windows x64 ZIP">
+          <svg aria-hidden="true"><use href="#download"/></svg><span>Windows<small>x64</small></span>
+        </a>
+        <a class="button" data-os="linux" href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-linux-x64.zip" aria-label="Download Linux x64 ZIP">
+          <svg aria-hidden="true"><use href="#download"/></svg><span>Linux<small>x64</small></span>
+        </a>
+      </div>
+      <div class="resources">
+        <a href="#setup">Installation guide</a> ·
+        <a href="https://github.com/Krakaw/remote-screen/releases/latest">Release notes</a> ·
+        <a href="https://github.com/Krakaw/remote-screen/releases/latest/download/SHA256SUMS.txt">Checksums</a>
       </div>
       <figure>
         <img src="assets/desktop.svg" width="1000" height="445" alt="The host pointer crosses from the main desktop to a laptop displaying the other half of a sunset.">
@@ -63,7 +74,7 @@
             <div class="mini dashboard"><span class="status">Host online</span><span>Viewer address</span><code>https://192.168.1.20:8484</code></div>
           </div>
           <h3>Start the host</h3>
-          <p>Run Remote Screen on your main computer. Its dashboard shows a viewer address and an eight-digit pairing code.</p>
+          <p>Open Remote Screen on your main computer and choose <strong>Host</strong>. Its dashboard shows a viewer address and an eight-digit pairing code.</p>
         </li>
         <li>
           <div class="sample" aria-hidden="true">
@@ -92,8 +103,8 @@
       <div class="wrap start">
         <div>
           <p class="kicker">Get started</p>
-          <h2>Build the host.</h2>
-          <p>Install Git and Go 1.25 or newer on your main computer. Choose its operating system and check the requirements before running the commands.</p>
+          <h2>Set up the host.</h2>
+          <p>Download the ZIP for your main computer and extract it in full. Check the requirements for your system, then open Remote Screen and choose <strong>Host</strong>.</p>
           <p>For the extra screen, all you need is a browser with WebRTC and H.264 support on the same trusted network.</p>
           <a class="more" href="https://github.com/Krakaw/remote-screen#host-setup">Full setup guide <svg aria-hidden="true"><use href="#external"/></svg></a>
         </div>
@@ -105,23 +116,27 @@
             <label><input type="radio" name="os" value="linux">Linux</label>
           </fieldset>
           <div class="platform mac">
-            <p>macOS 13+ with Xcode Command Line Tools and cgo. Allow Screen Recording and local network access when asked. <a href="https://github.com/Krakaw/remote-screen#macos-13-or-later">Mac setup</a></p>
+            <p>The universal app runs on macOS 13+ on Apple silicon and Intel. It is ad hoc signed and has no Apple notarization. Allow Screen Recording and local network access when prompted. <a href="https://github.com/Krakaw/remote-screen#macos-13-or-later">Mac setup</a></p>
           </div>
           <div class="platform windows">
-            <p>Windows 10 or 11 x64 with GStreamer and Virtual Display Driver. Create a virtual display for each viewer first. <a href="https://github.com/Krakaw/remote-screen#windows-10-or-11-x64">Windows setup</a></p>
+            <p>On Windows 10 or 11 x64, install GStreamer and Virtual Display Driver. Create a display for each viewer. Keep the Downloads folder and 64-bit SDL2.dll beside the unsigned executable. <a href="https://github.com/Krakaw/remote-screen#windows-10-or-11-x64">Windows setup</a></p>
           </div>
           <div class="platform linux">
-            <p>GNOME on Wayland with PipeWire, Mutter virtual displays and GStreamer. Sign in as your desktop user. <a href="https://github.com/Krakaw/remote-screen#linux-gnome-on-wayland">Linux setup</a></p>
+            <p>On Linux x64, use GNOME on Wayland with PipeWire and Mutter virtual displays. Install SDL2 and GStreamer. Keep the Downloads folder beside the executable. <a href="https://github.com/Krakaw/remote-screen#linux-gnome-on-wayland">Linux setup</a></p>
           </div>
-          <div class="terminal">
-            <div><span class="shell">Terminal</span><button type="button" hidden><svg aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
-            <pre><code>git clone https://github.com/Krakaw/remote-screen.git
+          <p><a href="https://github.com/Krakaw/remote-screen/blob/main/VIEWER.md#install">Desktop dependencies</a> · <a href="#how">Pair a viewer ↑</a></p>
+          <details>
+            <summary>Build from source</summary>
+            <p>Install Git and Go 1.25 or newer. On macOS, install the Xcode Command Line Tools and enable cgo. Leave the terminal open while hosting.</p>
+            <div class="terminal">
+              <div><span class="shell">Terminal</span><button type="button" hidden><svg aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
+              <pre><code>git clone https://github.com/Krakaw/remote-screen.git
 cd remote-screen
 <span class="unix">go build -o remote-screen .
 ./remote-screen host</span><span class="win">go build -o remote-screen.exe .
 .\remote-screen.exe host</span></code></pre>
-          </div>
-          <p class="note">Leave the terminal open. <a href="#how">Next, pair your viewer ↑</a></p>
+            </div>
+          </details>
         </div>
       </div>
     </section>

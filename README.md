@@ -4,9 +4,15 @@
 
 **Turn a spare laptop into a second monitor over Wi-Fi or Ethernet.**
 
+<a href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-macos.zip"><img src="https://raw.githubusercontent.com/Krakaw/remote-screen/main/docs/assets/download-mac.svg" alt="Download macOS for Apple silicon &amp; Intel (ZIP)"></a>
+<a href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-windows-x64.zip"><img src="https://raw.githubusercontent.com/Krakaw/remote-screen/main/docs/assets/download-windows.svg" alt="Download Windows for x64 (ZIP)"></a>
+<a href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-linux-x64.zip"><img src="https://raw.githubusercontent.com/Krakaw/remote-screen/main/docs/assets/download-linux.svg" alt="Download Linux for x64 (ZIP)"></a>
+
+[Release notes](https://github.com/Krakaw/remote-screen/releases/latest) · [SHA-256 checksums](https://github.com/Krakaw/remote-screen/releases/latest/download/SHA256SUMS.txt) · [Installation](#install)
+
 [Website](https://krakaw.github.io/remote-screen/) · [Quick start](#quick-start) · [Host setup](#host-setup) · [Viewer guide](VIEWER.md) · [Troubleshooting](#networking-and-troubleshooting)
 
-<a href="https://krakaw.github.io/remote-screen/"><img src="docs/assets/desktop.svg" width="680" alt="A desktop monitor and a laptop share a sunset panorama, with a pointer moving across both screens."></a>
+<a href="https://krakaw.github.io/remote-screen/"><img src="https://raw.githubusercontent.com/Krakaw/remote-screen/main/docs/assets/desktop.svg" width="680" alt="A desktop monitor and a laptop share a sunset panorama, with a pointer moving across both screens."></a>
 
 </div>
 
@@ -22,25 +28,9 @@ Remote Screen is for trusted local networks. The extra computers display video o
 
 ### 1. Prepare the host
 
-Choose the computer whose desktop you want to extend. Follow the [host setup](#host-setup) for your system, then build from source with **Git** and **Go 1.25+**. On macOS, install the Xcode Command Line Tools and enable cgo. If you already have a [packaged app](#install), open it and choose **Host** instead.
+[Download the app](#install) for the computer whose desktop you want to extend. Extract the entire ZIP, follow the [host setup](#host-setup) for your OS, then open Remote Screen and choose **Host**. You can also [build from source](#build-and-test).
 
-```sh
-git clone https://github.com/Krakaw/remote-screen.git
-cd remote-screen
-go build -o remote-screen .
-./remote-screen host
-```
-
-On Windows, use the same clone and directory commands, then run these in PowerShell.
-
-```powershell
-go build -o remote-screen.exe .
-.\remote-screen.exe host
-```
-
-Leave the terminal running. The local dashboard shows a **Viewer address**, an eight-digit **Pairing code** and the host certificate fingerprint. If several addresses appear, choose the one on the network shared by both computers. The dashboard’s `127.0.0.1` link only works on the host.
-
-> **Just exploring?** Run `./remote-screen host -test-pattern -listen 127.0.0.1:8484` and open the viewer in a second browser window on the same computer. This streams an animated pattern without creating or capturing a display. Windows and Linux still need GStreamer.
+Choose **Open dashboard** to see the **Viewer address**, eight-digit **Pairing code** and host certificate fingerprint. If several addresses appear, choose the one on the network shared by both computers. The dashboard’s `127.0.0.1` link only works on the host.
 
 ### 2. Pair the spare computer
 
@@ -68,7 +58,7 @@ To end a session, disconnect the viewer or remove it from **Connected displays**
 
 These requirements apply to the host. A browser viewer needs no virtual display driver. The desktop interface on Windows and Linux also needs [SDL2](VIEWER.md#install).
 
-**Testing status.** Live Mac capture has been tested with local Chrome viewers. Native Windows and Linux capture, hardware encoding on those systems and multi-computer network sessions still need on-device validation. See [viewer test results and limitations](docs/native-viewer-validation.md).
+**Testing status.** Live Mac capture has been tested with local Chrome viewers. Native Windows and Linux capture, hardware encoding on those systems and multi-computer network sessions still need on-device validation. See [viewer test results and limitations](https://github.com/Krakaw/remote-screen/blob/main/docs/native-viewer-validation.md).
 
 ### macOS 13 or later
 
@@ -108,27 +98,29 @@ The host tries NVIDIA NVENC, VA-API and then the x264 software encoder. Check `g
 
 ## Install
 
-If someone has built the [distribution packages](#build-and-test), extract the ZIP for each computer’s OS. The same package works for either role.
+Download the ZIP for your operating system and extract it in full. Each package includes **Host** and **Viewer**. Keep the **Downloads** folder beside the executable on Windows and Linux. On macOS, keep the app bundle intact.
 
 | System | Package | Open |
 | --- | --- | --- |
-| macOS 13+ on Apple silicon or Intel | `remote-screen-macos.zip` | `Remote Screen.app` |
-| Windows x64 | `remote-screen-windows-x64.zip` | `remote-screen-windows-x64.exe` |
-| Linux x64 | `remote-screen-linux-x64.zip` | `./remote-screen-linux-x64` |
+| macOS 13+ on Apple silicon or Intel | [`remote-screen-macos.zip`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-macos.zip) | `Remote Screen.app` |
+| Windows x64 | [`remote-screen-windows-x64.zip`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-windows-x64.zip) | `remote-screen-windows-x64.exe` |
+| Linux x64 | [`remote-screen-linux-x64.zip`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-linux-x64.zip) | `./remote-screen-linux-x64` |
 
-For the Windows and Linux desktop apps, [install SDL2 and GStreamer](VIEWER.md#install). Follow the [host setup](#host-setup) for your OS if you plan to host.
+The Mac app is ad hoc signed and has no Apple notarization. The Windows executable is unsigned. On Windows and Linux, [install SDL2 and GStreamer](VIEWER.md#install). Hosting also requires [platform-specific setup](#host-setup).
+
+The [latest release](https://github.com/Krakaw/remote-screen/releases/latest) includes [SHA-256 checksums](https://github.com/Krakaw/remote-screen/releases/latest/download/SHA256SUMS.txt) for all three ZIPs. Compare your file with the matching entry using `shasum -a 256` on macOS, `Get-FileHash` in PowerShell or `sha256sum` on Linux.
 
 ### Download from a running host
 
 If the host has distribution packages available, open the **Viewer address** in a browser. Verify the host certificate fingerprint if prompted. Click **Download desktop app** for the suggested OS, or click the OS name beside it to choose macOS, Windows or Linux. The same controls appear on the host dashboard. Downloads come directly from the host and require no pairing code. Anyone who can reach the viewer address can download the app. Pairing is still required to see the desktop.
 
-Extract the entire ZIP. On Windows and Linux keep the **Downloads** folder beside the executable. On macOS keep the app bundle intact. These files allow a newly installed computer to offer downloads for all three systems when it becomes the host. Each ZIP contains only distribution files. The host’s pairing code, certificates and settings stay on the host.
+A computer with the complete package can serve downloads for all three systems when it becomes the host. The host’s pairing code, certificates and settings stay on the host.
 
 After disconnecting, the native viewer keeps the code until you change hosts, switch roles or quit. Browsers can save the last accepted code for each address across reloads. Choose **Forget code** on shared computers. To change roles, choose **Stop hosting** or **Disconnect** and then **Switch role**.
 
 ## Command line
 
-Running the executable without arguments opens the role picker. On macOS the executable inside the app is `Remote Screen.app/Contents/MacOS/remote-screen`. After the [quick start](#quick-start) build, you can launch either role directly. Substitute your host’s address for the example below.
+Running the executable without arguments opens the role picker. On macOS the executable inside the app is `Remote Screen.app/Contents/MacOS/remote-screen`. After a [source build](#build-and-test), you can launch either role directly. Substitute your host’s address for the example below.
 
 ```sh
 ./remote-screen host
@@ -196,7 +188,27 @@ To bind the viewer page to one interface, pass `-listen 192.168.1.20:8484` with 
 
 ## Build and test
 
-The executable embeds the browser client. Node.js is only needed for the browser tests. See [Quick start](#quick-start) for the compiler requirements.
+Install Git and **Go 1.25+**. On macOS, install the Xcode Command Line Tools and enable cgo. The executable embeds the browser client. Node.js is only needed for the browser tests.
+
+```sh
+git clone https://github.com/Krakaw/remote-screen.git
+cd remote-screen
+go build -o remote-screen .
+./remote-screen host
+```
+
+On Windows, use the same clone and directory commands, then run these in PowerShell.
+
+```powershell
+go build -o remote-screen.exe .
+.\remote-screen.exe host
+```
+
+Leave the terminal running while you [pair your viewer](#quick-start).
+
+> **Just exploring?** Run `./remote-screen host -test-pattern -listen 127.0.0.1:8484` and open the viewer in a second browser window on the same computer. This streams an animated pattern without creating or capturing a display. Windows and Linux still need GStreamer.
+
+### Build targets
 
 | Command | Result |
 | --- | --- |

@@ -4,7 +4,7 @@ Open Remote Screen on both computers. Choose **Host** on the primary computer an
 
 ## Install
 
-Open the host’s viewer address in a browser and select **Download desktop app**. Click the OS name for other systems. Extract the full ZIP and keep the accompanying files together. Viewer mode does not need a virtual display driver or screen recording permission.
+Get the [latest release](https://github.com/Krakaw/remote-screen/releases/latest) or open the host’s viewer address in a browser and select **Download desktop app** if available. Click the OS name for other systems. Extract the full ZIP and keep the accompanying files together. Viewer mode does not need a virtual display driver or screen recording permission.
 
 - **macOS 13+, Apple silicon or Intel** — Open **Remote Screen.app**. Allow local network access when prompted. The bundle includes the viewer and uses system VideoToolbox and Metal. The local build is ad hoc signed and has no Apple notarization.
 - **Windows x64** — Install the complete [GStreamer MSVC x86-64 runtime](https://gstreamer.freedesktop.org/download/) version 1.22 or newer. Add its `bin` folder to PATH or set `GSTREAMER_1_0_ROOT_MSVC_X86_64` to the installation directory. Place the 64-bit `SDL2.dll` from the [SDL2 Windows runtime](https://github.com/libsdl-org/SDL/releases?q=SDL2) beside `remote-screen-windows-x64.exe`. Start the executable and choose **Viewer**. Use a fresh terminal to see startup errors.
