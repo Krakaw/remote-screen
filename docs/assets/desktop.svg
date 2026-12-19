@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 445" fill="none">
+ <title>One sunset landscape extends from a desktop monitor to a laptop.</title>
+ <defs>
+  <!-- Panoramic version of the artwork in web/landscape.svg -->
+  <linearGradient id="sky" x2="0" y2="1">
+   <stop stop-color="#fa7952"/><stop offset=".36" stop-color="#ffb669"/>
+   <stop offset=".53" stop-color="#ffe29b"/><stop offset="1" stop-color="#fff0b1"/>
+  </linearGradient>
+  <linearGradient id="water" x2="0" y2="1"><stop stop-color="#ffda94"/><stop offset="1" stop-color="#fc9365"/></linearGradient>
+  <linearGradient id="neck" x2="0" y2="1">
+   <stop stop-color="#63615e"/><stop offset=".4" stop-color="#aaa8a2"/>
+   <stop offset=".89" stop-color="#eeece8"/><stop offset="1" stop-color="#c5c3be"/>
+  </linearGradient>
+  <linearGradient id="metal">
+   <stop stop-color="#898884"/><stop offset=".012" stop-color="#f6f5f4"/><stop offset=".05" stop-color="#c7c6c4"/>
+   <stop offset=".3" stop-color="#e7e6e4"/><stop offset=".94" stop-color="#b9b9b7"/>
+   <stop offset=".99" stop-color="#f4f3f2"/><stop offset="1" stop-color="#858480"/>
+  </linearGradient>
+  <linearGradient id="edge" x2="0" y2="1">
+   <stop stop-color="#c9c7c2"/><stop offset=".55" stop-color="#9a9893"/><stop offset="1" stop-color="#5b5956"/>
+  </linearGradient>
+  <clipPath id="monitor"><rect x="75" y="26" width="527" height="310" rx="6"/></clipPath>
+  <clipPath id="laptop"><rect x="562" y="157" width="357" height="228" rx="7"/></clipPath>
+  <filter id="shadow" x="-25%" y="-400%" width="150%" height="900%"><feGaussianBlur stdDeviation="8"/></filter>
+  <filter id="lift" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur stdDeviation="4"/></filter>
+  <path id="fir" d="M0 0l-3 10 2-1-5 10 3-1-6 12 6-2-8 12 10-2v6h2v-6l10 2-8-12 6 2-6-12 3 1-5-10 2 1Z"/>
+  <g id="grove">
+    <use href="#fir" transform="translate(4 21) scale(.62)"/><use href="#fir" x="18" y="2"/>
+    <use href="#fir" transform="translate(34 12) scale(.85)"/><use href="#fir" transform="translate(47 23) scale(.58)"/>
+    <use href="#fir" transform="translate(60 10) scale(.9)"/><use href="#fir" x="72"/>
+  </g>
+  <g id="scene">
+    <rect width="640" height="245" fill="url(#sky)"/>
+    <circle cx="185" cy="83" r="34" fill="#fff4c9"/>
+    <path fill="#ffe2a1" d="M9 73h37q15-10 31-5l8 3q13-2 28 5H9zm189 10q10-5 22-4 13-10 32-5l14 6 46 3zm156-22 37-3q14-10 29-4l9 3q26-2 38 4z"/>
+    <path fill="#ed8d60" d="M0 84l37 6 18-6 26 10 31 7 15-5 33 13 20 2 23 8 40-14 24-5 44-18 36 9 28-6 39 13 32-7 39 16 30-14 59 21 45-10v92H0"/>
+    <path fill="#d9694d" d="M0 80l54 11 31 17 56 17 30-7 34 13 41-9 58-27 49 18 15 1 30-12 35 9 40 11 51-11 46 7 55-18v83H0Z"/>
+    <path fill="#aa4c42" d="M0 82l29 8 30 13 32 16 33 6 47 15 43 2 30-4 27-10 54-12 49 21 41-20 30 4 34 14 43-10 32-6 79-18v96H0Z"/>
+    <path fill="url(#water)" d="M0 147h630v110H0z"/>
+    <path fill="#ffe398" d="M143 148h105l-60 3 45 3-63 3 41 1-16 4 51 5-98 2 39-5-30-2 20-3-48-5 55-2zm211 3h78l-19 2h-93zm87 16h57l-1 2h-62z"/>
+    <path fill="#843c3b" d="M0 95l53 14 17 11 30 10 29 8 58 12H0zm634 23-59 3-52 13-45 8-38 8 52 4h152zm-303 11-54 9-12 6-36 8h145l55-5z"/>
+    <g fill="#653538"><use href="#grove" transform="translate(15 91) scale(1.3)"/><use href="#grove" transform="translate(81 124) scale(.7)"/><use href="#grove" transform="translate(507 116) scale(.82)"/><use href="#grove" transform="translate(349 128) scale(.5)"/></g>
+    <path fill="#653538" d="M0 126l98 22 57 11 16 5H0zm640-10-71 20-112 26-36 2 23 3h212z"/>
+    <path fill="#332933" d="M0 130L45 136 85 145 116 161 148 169 179 181 217 202 264 182 300 165 348 171 371 186 422 190 465 176 504 164 561 155 634 130V249H0"/>
+    <g fill="#332933">
+      <use href="#grove" transform="translate(5 76) scale(1.89)"/><use href="#grove" transform="translate(65 124) scale(1.39)"/>
+      <use href="#grove" transform="translate(130 161) scale(.75)"/><use href="#grove" transform="translate(300 149) scale(.65)"/>
+      <use href="#grove" transform="translate(492 139) scale(.95)"/><use href="#grove" transform="translate(520 96) scale(1.8)"/>
+    </g>
+    <path fill="none" stroke="#6e3833" stroke-width="1.7" stroke-linecap="round" d="M85 57q6 0 9 5 2-5 9-6m9 14q4-1 6 3 2-5 6-5m231 15q6-1 9 4 2-6 10-6m8-9q4-1 6 3 3-5 6-4"/>
+  </g>
+ </defs>
+ <g filter="url(#shadow)" fill="#643b23">
+  <ellipse cx="342" cy="408" rx="200" ry="5" opacity=".33"/>
+  <ellipse cx="739" cy="415" rx="218" ry="6" opacity=".36"/>
+ </g>
+ <g fill="#3b2922" opacity=".28" filter="url(#lift)">
+  <ellipse cx="339" cy="408" rx="113" ry="4"/>
+  <ellipse cx="740" cy="414" rx="200" ry="4"/>
+ </g>
+ <!-- Host -->
+ <path d="M293 344h91l6 57H287Z" fill="url(#neck)" stroke="#999791"/>
+ <rect x="229" y="399" width="219" height="9" rx="4" fill="url(#edge)"/>
+ <rect x="229" y="398" width="219" height="7" rx="3.5" fill="url(#metal)" stroke="#a9a8a4"/>
+ <rect x="62" y="13" width="553" height="336" rx="18" fill="#191919" stroke="url(#edge)" stroke-width="3"/>
+ <rect x="65" y="16" width="547" height="330" rx="15" stroke="#363637"/>
+ <g clip-path="url(#monitor)">
+  <use href="#scene" transform="translate(74 18) scale(1.81)"/>
+  <path d="M545 152h80v208h-80z" fill="#1d0d12" opacity=".38" filter="url(#lift)"/>
+ </g>
+ <!-- Viewer -->
+ <rect x="551" y="146" width="379" height="256" rx="15" fill="#181817" stroke="url(#edge)" stroke-width="3"/>
+ <g clip-path="url(#laptop)">
+  <use href="#scene" transform="translate(83 72) scale(1.42)"/>
+ </g>
+ <circle cx="740" cy="152" r="2.3" fill="#3b3d43"/>
+ <path d="M520 403h441q-4 13-27 13H547q-23 0-27-13" fill="url(#edge)"/>
+ <rect x="520" y="396" width="441" height="9" rx="2" fill="url(#metal)" stroke="#9d9c9a"/>
+ <path d="M700 396h81q0 6-8 6h-65q-8 0-8-6Z" fill="url(#edge)"/>
+ <!-- Pointer crossing the two displays -->
+ <path d="M441 250c60 0 72-67 129-40 40 19 34 68 115 44" stroke="#fffaf0" stroke-width="3.2" stroke-dasharray="5 9" stroke-linecap="round"/>
+ <path d="m693 232 31 21-13 2 8 16-7 3-7-16-9 9z" fill="#222124" stroke="#fff" stroke-linejoin="round" stroke-width="3"/>
+</svg>
