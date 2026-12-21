@@ -11,6 +11,7 @@ require (
 	github.com/pion/rtp v1.10.6
 	github.com/pion/webrtc/v4 v4.2.30
 	golang.org/x/image v0.40.0
+	golang.org/x/mod v0.35.0
 	golang.org/x/sys v0.41.0
 )
 

@@ -9,7 +9,7 @@ stage=$(cd "$stage" && pwd)
 cp README.md VIEWER.md THIRD_PARTY_NOTICES.txt "$stage/"
 
 build() {
-  GOOS=$1 GOARCH=$2 CGO_ENABLED=$3 go build -trimpath -ldflags="-s -w" \
+  GOOS=$1 GOARCH=$2 CGO_ENABLED=$3 go build -trimpath -ldflags="-s -w -X remote-screen/internal/update.Version=${RELEASE_TAG:-}" \
     -o "$stage/$4" .
 }
 build windows amd64 0 remote-screen-windows-x64.exe

@@ -219,13 +219,27 @@ func (a *app) paint() *image.RGBA {
 func (p *painter) form(x, y, w int) {
 	switch p.phase {
 	case choose:
+		if p.installed {
+			p.text(x, y+65, -25, ink, "Update installed")
+			p.text(x, y+110, 15, muted, "Reopen Remote Screen after quitting to use "+p.release.Tag+".")
+			p.button("quitUpdated", x, y+155, w, 50, "Quit Remote Screen", white, charcoal)
+			return
+		}
+		if p.installing != nil {
+			p.text(x, y+110, -25, ink, "Installing "+p.release.Tag+"…")
+			p.text(x, y+155, 15, muted, "Downloading and verifying the update.")
+			return
+		}
 		p.text(x, y+13, -25, ink, "Choose a role")
 		p.text(x, y+51, 15, muted, "Which computer is this?")
 		p.button("startHost", x, y+82, w, 50, "Host", white, orange)
 		p.text(x, y+157, 14, ink, "Extend this desktop onto other computers.")
 		p.button("viewer", x, y+191, w, 50, "Viewer", white, charcoal)
 		p.text(x, y+266, 14, ink, "Use this screen as an extra monitor.")
-		if p.status != "" {
+		if p.release.Tag != "" {
+			p.button("update", x, y+284, w, 38, "Install update "+p.release.Tag, ink, paper)
+			p.message(x, y+342, w)
+		} else if p.status != "" {
 			p.message(x, y+306, w)
 		} else {
 			p.text(x, y+322, 13, muted, "You can switch roles later.")
@@ -282,7 +296,10 @@ func (p *painter) form(x, y, w int) {
 			p.text(x, y+207, 13, muted, "Full screen adjusts automatically with a Mac host.")
 		}
 		p.button("connect", x, y+231, w, 47, "Connect display", white, orange)
-		if p.status != "" {
+		if p.release.Tag != "" {
+			p.button("update", x, y+284, w, 38, "Install update "+p.release.Tag, ink, paper)
+			p.message(x, y+342, w)
+		} else if p.status != "" {
 			p.message(x, y+306, w)
 		} else {
 			p.text(x, y+307, 13, muted, "F   Full screen          D   Stats          M   Playback mode")

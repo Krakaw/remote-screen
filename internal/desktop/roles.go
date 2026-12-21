@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -27,7 +28,22 @@ type StartHost func() (Host, error)
 func (a *app) hostAction(key string) {
 	switch a.phase {
 	case choose:
+		if a.installed {
+			a.quit = key == "quitUpdated"
+			return
+		}
+		if a.installing != nil {
+			return
+		}
 		switch key {
+		case "update":
+			if a.release.Tag == "" {
+				return
+			}
+			ctx, cancel := context.WithCancel(a.ctx)
+			ch := make(chan error, 1)
+			a.installing, a.cancelUpdate, a.status = ch, cancel, ""
+			go func() { ch <- a.release.Install(ctx) }()
 		case "viewer":
 			a.phase, a.focus, a.status = setup, "host", ""
 			if a.host != "" {

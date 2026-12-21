@@ -174,3 +174,28 @@ func TestFullscreenScreen(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateControls(t *testing.T) {
+	a := app{phase: choose, painter: newPainter(), screen: image.Pt(960, 640), scale: 1}
+	a.release.Tag = "v2.0.0"
+	a.paint()
+	if a.boxes["update"].Empty() {
+		t.Fatal("missing update button")
+	}
+	a.installing = make(chan error)
+	a.paint()
+	a.hostAction("viewer")
+	if len(a.boxes) != 0 || a.phase != choose {
+		t.Fatal("allowed role change during installation")
+	}
+	a.installing = nil
+	a.installed = true
+	a.paint()
+	if a.boxes["quitUpdated"].Empty() || len(a.boxes) != 1 {
+		t.Fatal("expected quit after update")
+	}
+	a.hostAction("quitUpdated")
+	if !a.quit {
+		t.Fatal("failed to quit")
+	}
+}

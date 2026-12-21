@@ -110,6 +110,12 @@ The Mac app is ad hoc signed and has no Apple notarization. The Windows executab
 
 The [latest release](https://github.com/Krakaw/remote-screen/releases/latest) includes [SHA-256 checksums](https://github.com/Krakaw/remote-screen/releases/latest/download/SHA256SUMS.txt) for all three ZIPs. Compare your file with the matching entry using `shasum -a 256` on macOS, `Get-FileHash` in PowerShell or `sha256sum` on Linux.
 
+### App updates
+
+When you launch a packaged release at **Choose a role**, it checks GitHub once for a newer stable version. Choose **Install update** to download the ZIP and verify its SHA-256 digest against GitHub’s release metadata. The app replaces itself and its bundled LAN downloads. Quit and reopen Remote Screen to use the new version.
+
+The app works offline. Set `REMOTE_SCREEN_NO_UPDATE=1` before launch to skip the check. Source builds and direct `host` or `viewer` launches skip it automatically. If the installation folder is read-only or the update fails, extract the [latest ZIP](https://github.com/Krakaw/remote-screen/releases/latest) into a writable folder.
+
 ### Download from a running host
 
 If the host has distribution packages available, open the **Viewer address** in a browser. Verify the host certificate fingerprint if prompted. Click **Download desktop app** for the suggested OS, or click the OS name beside it to choose macOS, Windows or Linux. The same controls appear on the host dashboard. Downloads come directly from the host and require no pairing code. Anyone who can reach the viewer address can download the app. Pairing is still required to see the desktop.

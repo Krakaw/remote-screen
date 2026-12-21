@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"remote-screen/internal/protocol"
+	"remote-screen/internal/update"
 	"remote-screen/internal/viewer"
 	"remote-screen/internal/viewer/platform"
 )
@@ -37,11 +38,17 @@ type result struct {
 	probe    bool
 }
 type app struct {
-	startHost StartHost
-	server    Host
-	info      HostInfo
-	address   int
-	stopped   <-chan struct{}
+	release      update.Release
+	checking     <-chan update.Release
+	installing   <-chan error
+	installed    bool
+	cancelUpdate context.CancelFunc
+	quit         bool
+	startHost    StartHost
+	server       Host
+	info         HostInfo
+	address      int
+	stopped      <-chan struct{}
 	options
 	win                           *platform.Window
 	phase                         phase
@@ -114,6 +121,21 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 	defer a.closeHost()
 	if chooseRole {
 		a.phase = choose
+		ch := make(chan update.Release, 1)
+		a.checking = ch
+		go func() {
+			release, err := update.Check(ctx)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Update check:", err)
+			}
+			ch <- release
+		}()
+		defer func() {
+			if a.installing != nil {
+				a.cancelUpdate()
+				<-a.installing
+			}
+		}()
 	}
 	if o.host != "" {
 		a.focus = "code"
@@ -146,8 +168,25 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 				return nil
 			}
 			a.handle(e)
+			if a.quit {
+				return nil
+			}
 		}
 		select {
+		case release := <-a.checking:
+			a.checking = nil
+			a.release = release
+			a.dirty = true
+		case err := <-a.installing:
+			a.cancelUpdate()
+			a.installing = nil
+			a.dirty = true
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Update failed:", err)
+				a.status = "Update failed. Try again or install the ZIP manually."
+			} else {
+				a.installed = true
+			}
 		case r := <-a.done:
 			a.finish(r)
 		default:
