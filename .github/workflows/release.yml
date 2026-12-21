@@ -54,12 +54,13 @@ jobs:
         run: |
           make dist
           cd dist
-          shasum -a 256 remote-screen-macos.zip remote-screen-windows-x64.zip remote-screen-linux-x64.zip > SHA256SUMS.txt
+          shasum -a 256 remote-screen-macos.dmg remote-screen-macos.zip remote-screen-windows-x64.zip remote-screen-linux-x64.zip > SHA256SUMS.txt
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets
           path: |
+            dist/remote-screen-macos.dmg
             dist/remote-screen-*.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
@@ -98,5 +99,5 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
             --title "Remote Screen ${GITHUB_REF_NAME#v}" --generate-notes \
-            --notes "Extract the full ZIP for your platform. See the [installation guide]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_REF_NAME/README.md#install) for requirements and signing details." \
-            remote-screen-macos.zip remote-screen-windows-x64.zip remote-screen-linux-x64.zip SHA256SUMS.txt
+            --notes "On macOS, open the DMG and drag Remote Screen to Applications. For ZIP packages, extract all files. See the [installation guide]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_REF_NAME/README.md#install) for requirements and signing details." \
+            remote-screen-macos.dmg remote-screen-macos.zip remote-screen-windows-x64.zip remote-screen-linux-x64.zip SHA256SUMS.txt

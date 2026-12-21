@@ -182,6 +182,8 @@ int nextEvent(char *text, int *x, int *y) {
             if (e.type == NSEventTypeKeyDown && e.window == window) {
                 NSString *s = e.charactersIgnoringModifiers.lowercaseString;
                 if (e.modifierFlags & NSEventModifierFlagCommand) {
+                    if ([s isEqual:@","])
+                        return input(@"settings", text, 3);
                     if ([s isEqual:@"v"])
                         return input([NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString],
                                      text, 5);

@@ -23,6 +23,9 @@ type HostInfo struct {
 	Connected                    int
 }
 
+// ShowSettings opens native preferences on platforms that provide them.
+var ShowSettings func()
+
 type StartHost func() (Host, error)
 
 func (a *app) hostAction(key string) {

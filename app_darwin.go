@@ -1,7 +1,8 @@
 package main
 
 /*
-#cgo LDFLAGS: -framework AppKit -framework WebKit
+#cgo LDFLAGS: -framework AppKit -framework WebKit -framework ServiceManagement
+void showSettings(void);
 #include <stdlib.h>
 
 int isAppBundle(void);
@@ -23,6 +24,12 @@ import (
 )
 
 var bundledApp = C.isAppBundle() != 0
+
+func init() {
+	if bundledApp {
+		desktop.ShowSettings = func() { C.showSettings() }
+	}
+}
 
 func showStartupError(err error) {
 	if bundledApp {

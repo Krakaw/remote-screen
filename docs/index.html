@@ -41,8 +41,8 @@
       <h1>One desktop. <em>More room.</em></h1>
       <p>Turn a spare laptop into a second monitor. Connect up to four extra screens over Wi-Fi or Ethernet.</p>
       <div class="actions" role="group" aria-label="Download Remote Screen">
-        <a class="button" data-os="mac" href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-macos.zip" aria-label="Download macOS ZIP for Apple silicon and Intel">
-          <svg aria-hidden="true"><use href="#download"/></svg><span>macOS<small>Universal</small></span>
+        <a class="button" data-os="mac" href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-macos.dmg" aria-label="Download macOS DMG for Apple silicon and Intel">
+          <svg aria-hidden="true"><use href="#download"/></svg><span>macOS<small>Universal DMG</small></span>
         </a>
         <a class="button" data-os="windows" href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-windows-x64.zip" aria-label="Download Windows x64 ZIP">
           <svg aria-hidden="true"><use href="#download"/></svg><span>Windows<small>x64</small></span>
@@ -104,7 +104,7 @@
         <div>
           <p class="kicker">Get started</p>
           <h2>Set up the host.</h2>
-          <p>Download the ZIP for your main computer and extract it in full. Check the requirements for your system, then open Remote Screen and choose <strong>Host</strong>.</p>
+          <p>On macOS, open the DMG and drag Remote Screen to Applications. On Windows or Linux, extract the full ZIP. Check the requirements for your system, then open Remote Screen and choose <strong>Host</strong>.</p>
           <p>For the extra screen, all you need is a browser with WebRTC and H.264 support on the same trusted network.</p>
           <a class="more" href="https://github.com/Krakaw/remote-screen#host-setup">Full setup guide <svg aria-hidden="true"><use href="#external"/></svg></a>
         </div>
@@ -169,7 +169,7 @@ cd remote-screen
         </details>
         <details>
           <summary>What if I pair successfully but see no video?</summary>
-          <p>Check the host firewall. Pairing uses TCP 8484 and video needs UDP 8485–8500 from the local network. Some guest Wi-Fi networks isolate computers from one another. Try Ethernet or follow the <a href="https://github.com/Krakaw/remote-screen#networking-and-troubleshooting">troubleshooting guide</a>.</p>
+          <p>The desktop viewer finds hosts automatically over UDP 48484. If discovery is blocked, paste the viewer address. Check the host firewall. Pairing uses TCP 8484 and video needs UDP 8485–8500 from the local network. Some guest Wi-Fi networks isolate computers from one another. Try Ethernet or follow the <a href="https://github.com/Krakaw/remote-screen#networking-and-troubleshooting">troubleshooting guide</a>.</p>
         </details>
       </div>
     </section>

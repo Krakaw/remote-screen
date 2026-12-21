@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"remote-screen/internal/desktop"
+	"remote-screen/internal/discovery"
 )
 
 //go:embed web
@@ -202,6 +203,9 @@ func startHost(opts hostOptions) (*runningHost, error) {
 				h.issues <- err
 			}
 		})
+	}
+	if !opts.plain && !endpoint.IP.IsLoopback() {
+		h.serving.Go(func() { discovery.Advertise(ctx, endpoint) })
 	}
 	return h, nil
 }

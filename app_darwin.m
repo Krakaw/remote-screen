@@ -2,6 +2,8 @@
 #import <WebKit/WebKit.h>
 #import "_cgo_export.h"
 
+void showSettings(void);
+
 int isAppBundle(void) {
     @autoreleasepool {
         return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.krakaw.RemoteScreen"];
@@ -45,6 +47,8 @@ void stopApp(void) {
     if (self.showInitially) [self openDashboard:nil];
 }
 
+- (void)settings:(id)sender { showSettings(); }
+
 - (void)installMenu {
     self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     NSImage *icon = [NSImage imageWithSystemSymbolName:@"display.2" accessibilityDescription:@"Remote Screen"];
@@ -62,6 +66,7 @@ void stopApp(void) {
     }
     [menu addItemWithTitle:@"Open Dashboard" action:@selector(openDashboard:) keyEquivalent:@""].target = self;
     [menu addItemWithTitle:@"Copy Pairing Code" action:@selector(copyCode:) keyEquivalent:@""].target = self;
+    [menu addItemWithTitle:@"Settings…" action:@selector(settings:) keyEquivalent:@","].target = self;
     [menu addItemWithTitle:@"Display Settings…" action:@selector(displaySettings:) keyEquivalent:@""].target = self;
     [menu addItem:NSMenuItem.separatorItem];
     [menu addItemWithTitle:@"Quit Remote Screen" action:@selector(terminate:) keyEquivalent:@"q"];

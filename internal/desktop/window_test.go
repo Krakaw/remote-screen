@@ -199,3 +199,28 @@ func TestUpdateControls(t *testing.T) {
 		t.Fatal("failed to quit")
 	}
 }
+
+func TestNativeSettings(t *testing.T) {
+	previous := ShowSettings
+	defer func() { ShowSettings = previous }()
+	opened := 0
+	ShowSettings = func() { opened++ }
+	a := app{phase: choose, painter: newPainter(), screen: image.Pt(960, 640), scale: 1}
+	a.paint()
+	b := a.boxes["settings"]
+	if b.Empty() {
+		t.Fatal("missing Settings button")
+	}
+	center := b.Min.Add(b.Size().Div(2))
+	a.handle(platform.Event{Kind: "click", X: center.X, Y: center.Y})
+	a.handle(platform.Event{Kind: "key", Text: "settings"})
+	if opened != 2 || a.phase != choose {
+		t.Fatal("settings should preserve the role picker")
+	}
+	a.installing = make(chan error)
+	a.paint()
+	a.handle(platform.Event{Kind: "key", Text: "settings"})
+	if opened != 2 || !a.boxes["settings"].Empty() {
+		t.Fatal("opened settings while updating")
+	}
+}

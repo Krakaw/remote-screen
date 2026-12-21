@@ -38,6 +38,7 @@ type result struct {
 	probe    bool
 }
 type app struct {
+	nearby
 	release      update.Release
 	checking     <-chan update.Release
 	installing   <-chan error
@@ -119,6 +120,7 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 	}
 	a := app{startHost: start, win: w, options: o, ctx: ctx, dirty: true, focus: "host", painter: newPainter(), mouse: image.Pt(-1, -1)}
 	defer a.closeHost()
+	defer a.stopBrowsing()
 	if chooseRole {
 		a.phase = choose
 		ch := make(chan update.Release, 1)
@@ -193,6 +195,7 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 		}
 		now := time.Now()
 		a.updateHost(now)
+		a.updateNearby(now)
 		width, height, scale := w.Size()
 		if width <= 0 || height <= 0 {
 			time.Sleep(20 * time.Millisecond)
@@ -392,6 +395,10 @@ func (a *app) handle(e platform.Event) {
 		key = strings.ToLower(key)
 	}
 	a.dirty = true
+	if key == "settings" && (e.Kind == "click" || e.Kind == "key") && ShowSettings != nil && !a.installed && a.installing == nil {
+		ShowSettings()
+		return
+	}
 	if a.phase == watching {
 		switch key {
 		case "leave", "escape":
@@ -438,6 +445,9 @@ func (a *app) handle(e platform.Event) {
 		return
 	}
 	if a.phase != setup {
+		return
+	}
+	if e.Kind == "click" && a.pickNearby(key) {
 		return
 	}
 	if e.Kind == "text" || e.Kind == "paste" {

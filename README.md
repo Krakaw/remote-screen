@@ -4,7 +4,7 @@
 
 **Turn a spare laptop into a second monitor over Wi-Fi or Ethernet.**
 
-<a href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-macos.zip"><img src="https://raw.githubusercontent.com/Krakaw/remote-screen/main/docs/assets/download-mac.svg" alt="Download macOS for Apple silicon &amp; Intel (ZIP)"></a>
+<a href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-macos.dmg"><img src="https://raw.githubusercontent.com/Krakaw/remote-screen/main/docs/assets/download-mac.svg" alt="Download macOS for Apple silicon &amp; Intel (DMG)"></a>
 <a href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-windows-x64.zip"><img src="https://raw.githubusercontent.com/Krakaw/remote-screen/main/docs/assets/download-windows.svg" alt="Download Windows for x64 (ZIP)"></a>
 <a href="https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-linux-x64.zip"><img src="https://raw.githubusercontent.com/Krakaw/remote-screen/main/docs/assets/download-linux.svg" alt="Download Linux for x64 (ZIP)"></a>
 
@@ -28,7 +28,7 @@ Remote Screen is for trusted local networks. The extra computers display video o
 
 ### 1. Prepare the host
 
-[Download the app](#install) for the computer whose desktop you want to extend. Extract the entire ZIP, follow the [host setup](#host-setup) for your OS, then open Remote Screen and choose **Host**. You can also [build from source](#build-and-test).
+[Download the app](#install) for the computer whose desktop you want to extend. Install the app, follow the [host setup](#host-setup) for your OS, then open Remote Screen and choose **Host**. You can also [build from source](#build-and-test).
 
 Choose **Open dashboard** to see the **Viewer address**, eight-digit **Pairing code** and host certificate fingerprint. If several addresses appear, choose the one on the network shared by both computers. The dashboard’s `127.0.0.1` link only works on the host.
 
@@ -38,7 +38,7 @@ Choose **Open dashboard** to see the **Viewer address**, eight-digit **Pairing c
 2. If the browser asks about the certificate, compare **every digit** of its SHA-256 fingerprint with **Verify the host certificate** on the dashboard. Stop if they differ. The default certificate changes each time the host starts.
 3. Enter the **Pairing code**, choose a resolution and click **Connect display**. Windows hosts use the resolution configured in Windows.
 
-Prefer a native window? Choose **Viewer** in the app and follow the [desktop pairing guide](VIEWER.md#pair). The native viewer is a preview. Start with the browser for the simplest setup.
+Prefer a native window? Choose **Viewer** in the app. Nearby HTTPS hosts appear automatically. Select **Use** beside the matching address and follow the [desktop pairing guide](VIEWER.md#pair). The native viewer is a preview. Start with the browser for the simplest setup.
 
 ### 3. Move a window across
 
@@ -98,17 +98,21 @@ The host tries NVIDIA NVENC, VA-API and then the x264 software encoder. Check `g
 
 ## Install
 
-Download the ZIP for your operating system and extract it in full. Each package includes **Host** and **Viewer**. Keep the **Downloads** folder beside the executable on Windows and Linux. On macOS, keep the app bundle intact.
+**macOS** — Open the DMG, drag **Remote Screen.app** onto **Applications**, then eject the disk image. Open Remote Screen from Applications. If you downloaded the [Mac ZIP](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-macos.zip) from a host or GitHub, extract it and move the app to Applications.
+
+**Launch at login** — On the Mac role picker, choose **Settings…** or press **⌘,**. Select **Launch Remote Screen at login** to open the role picker when you sign in. You can also access Settings from the host’s menu bar icon. If macOS requests approval, choose **Open Login Items…**. Hosting still requires choosing **Host**.
+
+**Windows and Linux** — Extract the entire ZIP and keep the **Downloads** folder beside the executable. All packages include **Host** and **Viewer**.
 
 | System | Package | Open |
 | --- | --- | --- |
-| macOS 13+ on Apple silicon or Intel | [`remote-screen-macos.zip`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-macos.zip) | `Remote Screen.app` |
+| macOS 13+ on Apple silicon or Intel | [`remote-screen-macos.dmg`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-macos.dmg) | `Remote Screen.app` |
 | Windows x64 | [`remote-screen-windows-x64.zip`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-windows-x64.zip) | `remote-screen-windows-x64.exe` |
 | Linux x64 | [`remote-screen-linux-x64.zip`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-linux-x64.zip) | `./remote-screen-linux-x64` |
 
 The Mac app is ad hoc signed and has no Apple notarization. The Windows executable is unsigned. On Windows and Linux, [install SDL2 and GStreamer](VIEWER.md#install). Hosting also requires [platform-specific setup](#host-setup).
 
-The [latest release](https://github.com/Krakaw/remote-screen/releases/latest) includes [SHA-256 checksums](https://github.com/Krakaw/remote-screen/releases/latest/download/SHA256SUMS.txt) for all three ZIPs. Compare your file with the matching entry using `shasum -a 256` on macOS, `Get-FileHash` in PowerShell or `sha256sum` on Linux.
+The [latest release](https://github.com/Krakaw/remote-screen/releases/latest) includes [SHA-256 checksums](https://github.com/Krakaw/remote-screen/releases/latest/download/SHA256SUMS.txt) for the DMG and all three ZIPs. Compare your file with the matching entry using `shasum -a 256` on macOS, `Get-FileHash` in PowerShell or `sha256sum` on Linux.
 
 ### App updates
 
@@ -176,7 +180,10 @@ Allow inbound traffic on the host from your trusted network only. **Never forwar
 | Default port | Purpose | If it fails |
 | --- | --- | --- |
 | TCP 8484 | Viewer page, pairing and signaling | Check the address, firewall and Wi-Fi client isolation. |
+| UDP 48484 | Desktop host discovery via IPv4 multicast to 239.255.84.84 | If multicast is blocked, paste the viewer address manually. |
 | UDP 8485–8500 | WebRTC media and cursor data, one port per viewer | If pairing succeeds but the stream times out, check UDP connectivity. |
+
+HTTPS hosts announce their short computer name and viewer port every two seconds on connected multicast-capable IPv4 LANs. Pairing codes and fingerprints stay out of announcements. Loopback-only and plain HTTP hosts skip discovery.
 
 To bind the viewer page to one interface, pass `-listen 192.168.1.20:8484` with the host’s actual LAN address.
 
@@ -219,7 +226,7 @@ Leave the terminal running while you [pair your viewer](#quick-start).
 | Command | Result |
 | --- | --- |
 | `make` or `make local` | Local executable in `dist/` |
-| `make dist` | Universal macOS app, Windows x64 and Linux x64 binaries and three ZIPs. Requires macOS and Xcode Command Line Tools. |
+| `make dist` | Universal macOS app and drag-to-install DMG, Windows x64 and Linux x64 binaries and three ZIPs. Requires macOS and Xcode Command Line Tools. |
 | `make all` | Both local and distribution builds |
 
 Standalone hosts look for the three ZIPs beside the executable or in its `dist/` subdirectory. Run `make dist` to refresh them. Browser pairing works without the ZIPs.
@@ -247,6 +254,6 @@ git tag -a v1.0.1 -m "Remote Screen 1.0.1"
 git push origin v1.0.1
 ```
 
-The [Release workflow](https://github.com/Krakaw/remote-screen/actions/workflows/release.yml) runs the Go and browser tests, builds all three ZIPs with `make dist` and publishes them with `SHA256SUMS.txt` and generated release notes. The Mac app uses the numeric part of the tag for its bundle version. The signing and [installation requirements](#install) still apply.
+The [Release workflow](https://github.com/Krakaw/remote-screen/actions/workflows/release.yml) runs the Go and browser tests, builds the DMG and all three ZIPs with `make dist` and publishes them with `SHA256SUMS.txt` and generated release notes. The Mac app uses the numeric part of the tag for its bundle version. The signing and [installation requirements](#install) still apply.
 
 Use a tag such as `v1.1.0-rc.1` for a prerelease. The website and README download buttons keep pointing to the latest stable release. To test packaging without publishing, choose **Actions → Release → Run workflow**. Manual runs produce a `release-assets` artifact with a test bundle version of `0.0.0`.

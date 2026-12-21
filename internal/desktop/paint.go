@@ -184,7 +184,9 @@ func (a *app) paint() *image.RGBA {
 	x, y := (w-cardW)/2, (h-468)/2
 	xdraw.CatmullRom.Scale(p.img, p.rect(x, y+2, 32, 32), p.logo, p.logo.Bounds(), draw.Over, nil)
 	p.text(x+42, y+26, -19, ink, "Remote Screen")
-	if a.phase == setup {
+	if a.phase == choose && ShowSettings != nil && !a.installed && a.installing == nil {
+		p.button("settings", x+cardW-114, y, 114, 34, "Settings…", ink, 0xeceae4)
+	} else if a.phase == setup {
 		p.button("back", x+cardW-130, y, 130, 34, "‹  Switch role", ink, 0xeceae4)
 	} else if a.phase == hosting || a.phase == confirmStop {
 		label := fmt.Sprintf("%d of 4 displays connected", a.info.Connected)
@@ -199,7 +201,7 @@ func (a *app) paint() *image.RGBA {
 		artW := left - 50
 		xdraw.CatmullRom.Scale(p.img, p.rect(x+25, y+80, artW, artW*274/500), p.scene, p.scene.Bounds(), draw.Over, nil)
 		p.text(x+30, y+315, -17, ink, "Extend your desktop")
-		first, second := "Paste the viewer link from the host dashboard.", "Use the host’s mouse and keyboard."
+		first, second := "Select a nearby host or paste its viewer link.", "Use the host’s mouse and keyboard."
 		if a.phase == choose {
 			first, second = "Use up to four computers as extra monitors.", "Connect them on a trusted local network."
 		} else if a.phase >= hosting {
@@ -296,13 +298,9 @@ func (p *painter) form(x, y, w int) {
 			p.text(x, y+207, 13, muted, "Full screen adjusts automatically with a Mac host.")
 		}
 		p.button("connect", x, y+231, w, 47, "Connect display", white, orange)
-		if p.release.Tag != "" {
-			p.button("update", x, y+284, w, 38, "Install update "+p.release.Tag, ink, paper)
-			p.message(x, y+342, w)
-		} else if p.status != "" {
-			p.message(x, y+306, w)
-		} else {
-			p.text(x, y+307, 13, muted, "F   Full screen          D   Stats          M   Playback mode")
+		p.nearbyControls(x, y+290, w)
+		if p.status != "" {
+			p.message(x, y+345, w)
 		}
 	case verify:
 		p.text(x, y, -24, ink, "Verify the host")

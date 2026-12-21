@@ -37,6 +37,16 @@ plutil -lint "$contents/Info.plist"
 codesign --force --sign "${CODESIGN_IDENTITY:--}" "$stage/$app"
 codesign --verify --deep --strict "$stage/$app"
 "$stage/package" assemble "$stage"
+
+# Keep the ZIP for in-app updates and LAN downloads.
+mkdir "$stage/installer"
+ditto "$stage/$app" "$stage/installer/$app"
+ln -s /Applications "$stage/installer/Applications"
+dmg=remote-screen-macos.dmg
+hdiutil create -quiet -format UDZO -fs HFS+ -volname "Remote Screen" \
+  -srcfolder "$stage/installer" "$stage/$dmg"
+hdiutil verify -quiet "$stage/$dmg"
+mv "$stage/$dmg" dist/
 for archive in "$stage"/remote-screen-*.zip; do
   unzip -tq "$archive"
   mv "$archive" dist/
