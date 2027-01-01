@@ -10,7 +10,7 @@ This is a preview. The browser remains the recommended default. See [installatio
 | Linux x64 | GStreamer and SDL2 | Debian 12 x64 under emulation, software H.264 and SDL dummy display. Connected to a Linux test-pattern host, decoded 1280 × 720 frames and tiles, then reconnected in windowed mode. |
 | Windows x64 | GStreamer and SDL2, preferring D3D11 | Cross-built and statically checked. No Windows runtime test. |
 
-Windows and Linux use the shared GStreamer alternative described in the plan. System-memory BGRA upload costs more bandwidth than direct GPU texture sharing. The shared renderer and decoder were also exercised together in a visible macOS test window using the `sdlviewer gstviewer` build tags.
+Windows and Linux use the shared GStreamer alternative described in the plan. System-memory I420 upload costs more bandwidth than direct GPU texture sharing. The shared renderer and decoder were also exercised together in a visible macOS test window using the `sdlviewer gstviewer` build tags.
 
 ## Stability
 

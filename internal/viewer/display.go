@@ -9,7 +9,7 @@ import (
 	"remote-screen/internal/protocol"
 )
 
-// Frame owns either a retained native surface or tightly packed BGRA. The
+// Frame owns either a retained native surface or I420 pixels. The
 // renderer takes its own reference or copies before the caller releases it.
 type Frame struct {
 	Size          protocol.Mode

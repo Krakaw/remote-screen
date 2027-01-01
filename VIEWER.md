@@ -16,6 +16,8 @@ chmod +x remote-screen-linux-x64
 ./remote-screen-linux-x64
 ```
 
+On Intel graphics, also install `intel-media-va-driver-non-free` for hardware decoding. Ubuntu's default `intel-media-va-driver` lacks the video processor the viewer needs, so it uses software decoding instead. Press **D** while connected to check **Decoder**.
+
 The Windows and Linux builds use a shared GStreamer decoder and SDL2 renderer. They attempt hardware decoding before software fallback. Each decoded frame passes through system memory for texture upload. The Linux build has passed a Debian software decoding test with a virtual display. Physical Linux desktops and the Windows build still need verification.
 
 ## Pair

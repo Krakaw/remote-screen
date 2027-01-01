@@ -17,7 +17,7 @@ import (
 )
 
 // GStreamer owns all compressed buffers after push. The appsink caps force
-// system-memory BGRA, so no OS-specific GPU pointers cross the Go boundary.
+// system-memory I420, so no OS-specific GPU pointers cross the Go boundary.
 type gstAPI struct {
 	init             func(uintptr, uintptr, uintptr) int32
 	parse            func(string, *uintptr) uintptr
@@ -96,7 +96,9 @@ func NewDecoder(software bool) (viewer.Decoder, error) {
 		case "windows":
 			d.candidates = []string{"d3d11h264dec", "nvh264dec", "qsvh264dec"}
 		case "linux":
-			d.candidates = []string{"vah264dec", "nvh264dec", "v4l2slh264dec"}
+			// Convert on the GPU. Reading the decoder's own surfaces back is
+			// slow on Intel, so without vapostproc use the other decoders.
+			d.candidates = []string{"vah264dec ! vapostproc ! video/x-raw,format=I420", "nvh264dec", "v4l2slh264dec"}
 		case "darwin":
 			d.candidates = []string{"vtdec_hw"}
 		}
@@ -130,7 +132,7 @@ func (d *gstDecoder) open() bool {
 		d.candidates = d.candidates[1:]
 		var failure uintptr
 		pipeline := "appsrc name=input is-live=true format=time do-timestamp=true caps=video/x-h264,stream-format=byte-stream,alignment=au ! h264parse ! " + dec +
-			" ! videoconvert n-threads=4 ! video/x-raw,format=BGRA ! appsink name=frames sync=false async=false drop=true max-buffers=1"
+			" ! videoconvert n-threads=4 ! video/x-raw,format=I420 ! appsink name=frames sync=false async=false drop=true max-buffers=1"
 		d.pipe = d.parse(pipeline, &failure)
 		if failure != 0 {
 			d.freeError(failure)
@@ -183,6 +185,9 @@ func (d *gstDecoder) Decode(data []byte) (*viewer.Frame, error) {
 	return nil, err
 }
 func (d *gstDecoder) decode(data []byte) (*viewer.Frame, error) {
+	if strings.HasSuffix(d.name, "(hardware)") {
+		data = roomyDPB(data)
+	}
 	n := uintptr(len(data))
 	b := d.alloc(0, n, 0)
 	if b == 0 {
@@ -221,8 +226,11 @@ func (d *gstDecoder) decode(data []byte) (*viewer.Frame, error) {
 	if info == 0 || d.integer(info, "width", &w) == 0 || d.integer(info, "height", &h) == 0 || w <= 0 || h <= 0 || int64(w)*int64(h) > 16777216 {
 		return nil, errDecoder
 	}
-	size := uintptr(w) * uintptr(h) * 4
-	if d.size(buf) != size {
+	_, _, tight := i420(int(w), int(h))
+	size := uintptr(tight)
+	// VA buffers are rounded up to a page. More padding than that means the
+	// rows or planes are not where i420 expects them.
+	if got := d.size(buf); got < size || got-size >= 4096 {
 		return nil, errors.New("Unexpected decoder stride")
 	}
 	ptr, _ := d.pool.Get().(*[]byte)

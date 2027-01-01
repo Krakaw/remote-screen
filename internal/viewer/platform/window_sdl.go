@@ -4,11 +4,13 @@ package platform
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
 	"image/color"
+	"os"
 	"runtime"
 	"time"
 	"unsafe"
@@ -19,7 +21,7 @@ import (
 
 // SDL2 ABI for the supported little-endian desktop targets.
 const (
-	bgra32 = 0x16362004
+	iyuv   = 0x56555949
 	rgba32 = 0x16762004
 )
 
@@ -35,6 +37,9 @@ type sdlDisplay struct {
 	Driver                 uintptr
 }
 type sdlAPI struct {
+	videoDriver                                      func() string
+	loadObject                                       func(string) uintptr
+	unloadObject                                     func(uintptr)
 	displayIndex                                     func(uintptr) int32
 	displayMode                                      func(int32, *sdlDisplay) int32
 	ready, quit, startText, stopText                 func()
@@ -54,6 +59,8 @@ type sdlAPI struct {
 	texture                                          func(uintptr, uint32, int32, int32, int32) uintptr
 	blend                                            func(uintptr, int32) int32
 	upload                                           func(uintptr, *sdlRect, []byte, int32) int32
+	uploadYUV                                        func(uintptr, *sdlRect, []byte, int32, []byte, int32, []byte, int32) int32
+	yuvMode                                          func(int32)
 	clear                                            func(uintptr) int32
 	copy                                             func(uintptr, uintptr, *sdlRect, *sdlRect) int32
 	present, dispose, destroyWindow, destroyRenderer func(uintptr)
@@ -72,17 +79,43 @@ func loadSDL() (api *sdlAPI, err error) {
 	}
 	a := &sdlAPI{}
 	for name, ptr := range map[string]any{
+		"GetCurrentVideoDriver": &a.videoDriver, "LoadObject": &a.loadObject, "UnloadObject": &a.unloadObject,
 		"GetWindowDisplayIndex": &a.displayIndex, "GetCurrentDisplayMode": &a.displayMode, "SetMainReady": &a.ready, "Init": &a.init, "Quit": &a.quit, "SetHint": &a.hint, "GetError": &a.errorText,
 		"CreateWindow": &a.create, "CreateRenderer": &a.renderer, "SetWindowMinimumSize": &a.minimum,
 		"GetRendererOutputSize": &a.output, "GetWindowSize": &a.size, "SetWindowFullscreen": &a.screen,
 		"ShowCursor": &a.cursor, "PollEvent": &a.poll, "StartTextInput": &a.startText, "StopTextInput": &a.stopText,
 		"GetClipboardText": &a.clipboard, "free": &a.free, "CreateTexture": &a.texture, "SetTextureBlendMode": &a.blend,
-		"UpdateTexture": &a.upload, "RenderClear": &a.clear, "RenderCopy": &a.copy, "RenderPresent": &a.present,
+		"UpdateTexture": &a.upload, "UpdateYUVTexture": &a.uploadYUV, "SetYUVConversionMode": &a.yuvMode, "RenderClear": &a.clear, "RenderCopy": &a.copy, "RenderPresent": &a.present,
 		"DestroyTexture": &a.dispose, "DestroyWindow": &a.destroyWindow, "DestroyRenderer": &a.destroyRenderer,
 	} {
 		purego.RegisterLibFunc(ptr, lib, "SDL_"+name)
 	}
 	return a, nil
+}
+
+// SDL2 on Wayland can crash in CreateRenderer when its GL libraries are
+// missing, even when a software renderer is requested. Prefer desktop GL
+// and fall back to GLES on desktops that ship only the latter.
+func (a *sdlAPI) waylandGraphics() bool {
+	available := func(name string) bool {
+		lib := a.loadObject(name)
+		if lib == 0 {
+			return false
+		}
+		a.unloadObject(lib)
+		return true
+	}
+	if !available(cmp.Or(os.Getenv("SDL_VIDEO_EGL_DRIVER"), "libEGL.so.1")) {
+		return false
+	}
+	driver := os.Getenv("SDL_VIDEO_GL_DRIVER")
+	if os.Getenv("SDL_RENDER_DRIVER") == "opengles2" {
+		return available(cmp.Or(driver, "libGLESv2.so.2"))
+	}
+	if available(cmp.Or(driver, "libGL.so.1")) {
+		return true
+	}
+	return available("libGLESv2.so.2") && a.hint("SDL_RENDER_DRIVER", "opengles2") != 0
 }
 
 type texture struct {
@@ -105,12 +138,17 @@ func OpenWindow() (*Window, error) {
 	}
 	a.ready()
 	a.hint("SDL_RENDER_SCALE_QUALITY", "linear")
+	a.yuvMode(3) // BT.601 or BT.709 by height, as GStreamer assumes
 	if runtime.GOOS == "windows" {
 		a.hint("SDL_RENDER_DRIVER", "direct3d11")
 		a.hint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2")
 	}
 	if a.init(0x20) != 0 {
 		return nil, errors.New(a.errorText())
+	}
+	if runtime.GOOS == "linux" && a.videoDriver() == "wayland" && !a.waylandGraphics() {
+		a.quit()
+		return nil, errors.New("Wayland needs EGL and OpenGL. Install libegl1 and libgl1 or the equivalent graphics drivers")
 	}
 	w := &Window{sdlAPI: a, tiles: make(map[int]texture), scale: 1}
 	w.window = a.create("Remote Screen", 0x2fff0000, 0x2fff0000, 960, 640, 0x2024)
@@ -298,6 +336,15 @@ func (w *Window) update(t *texture, r image.Rectangle, data []byte, format uint3
 		}
 	}
 	t.rect = r
+	if format == iyuv {
+		y, uv, _ := i420(r.Dx(), r.Dy())
+		u := y * r.Dy()
+		v := u + uv*r.Dy()/2
+		if w.uploadYUV(t.handle, nil, data[:u], int32(y), data[u:v], int32(uv), data[v:], int32(uv)) != 0 {
+			return errors.New(w.errorText())
+		}
+		return nil
+	}
 	if w.upload(t.handle, nil, data, int32(r.Dx()*4)) != 0 {
 		return errors.New(w.errorText())
 	}
@@ -315,7 +362,7 @@ func (w *Window) Present(b Draw) error {
 	}
 	if u.Frame != nil {
 		m := u.Frame.Size
-		if err := w.update(&w.video, image.Rect(0, 0, m.Width, m.Height), u.Frame.Pixels, bgra32); err != nil {
+		if err := w.update(&w.video, image.Rect(0, 0, m.Width, m.Height), u.Frame.Pixels, iyuv); err != nil {
 			return err
 		}
 	}
