@@ -42,6 +42,12 @@ h2{display:flex;align-items:center;gap:12px;font-size:21px;letter-spacing:-.65px
 .row>svg{background:#f6f4f0;color:#716c64;padding:11px;width:46px;height:46px;border-radius:13px}
 #displays .row>svg{color:#347454;background:#eaf6ef}
 .row button{margin-left:auto}
+#inputSharing .row{justify-content:space-between}
+#inputSharing .inputActions{display:flex;gap:10px;flex-shrink:0;flex-wrap:wrap}
+#inputCheck{display:block;margin-top:8px}
+#approveInput{color:white;background:var(--accent);border-color:var(--accent)}
+#approveInput:hover{background:#ac3818}
+#linuxInput{font-size:14px;margin-top:18px}
 strong{font-weight:600;font-size:15px}
 .row p,details,#platform{font-size:14px}
 #platform{margin:22px 0 6px}

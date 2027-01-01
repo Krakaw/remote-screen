@@ -18,11 +18,12 @@
 
 Keep your editor on the main screen and drag the documentation onto the laptop beside it. Remote Screen adds **up to four independent displays** to one desktop. Each can show different windows. You control all of them with the main computer’s mouse and keyboard.
 
-- **Only the host needs the app.** Open the viewer address in a browser with WebRTC and H.264 support, or choose **Viewer** in the same desktop app.
+- **For an extra monitor, only the host needs the app.** Open the viewer address in a browser with WebRTC and H.264 support, or choose **Viewer** in the same desktop app.
+- **Use your Mac’s mouse and keyboard in Linux apps.** Choose [Share mouse and keyboard](#share-mouse-and-keyboard) in the Linux desktop viewer to keep using the Linux desktop.
 - **The connection stays on your local network.** The host serves the viewer page and sends video directly over WebRTC. No account or relay server is required.
 - **Text sharpens as you work.** Live video handles motion. Lossless tiles restore fine detail in still areas, even while a video plays beside them.
 
-Remote Screen is for trusted local networks. The extra computers display video only. Audio, remote keyboard and mouse input, and automatic reconnection are unsupported.
+Use Remote Screen on a trusted local network. Viewers cannot control the host. Audio and automatic reconnection are unsupported.
 
 ## Quick start
 
@@ -46,7 +47,18 @@ In the host’s display settings, arrange the new display where the spare comput
 
 Press **D** for stream statistics. Move the viewer’s mouse to show playback controls. **Auto** switches between **Desktop** for interactive work and **Smooth video** for sustained motion. See [viewer shortcuts](VIEWER.md#viewing-controls).
 
-To end a session, disconnect the viewer or remove it from **Connected displays**. Closing the dashboard leaves the host running. Use **Stop hosting** in the app or **Ctrl+C** in the terminal to disconnect everyone.
+To end a display session, disconnect the viewer or remove it from **Connected displays**. Closing the dashboard leaves the host running. Use **Stop hosting** in the app or **Ctrl+C** in the terminal to disconnect everyone.
+
+## Share mouse and keyboard
+
+Use an updated **Mac host** and **Linux desktop viewer**. Each computer keeps its own desktop. For example, you can type into a Linux terminal with your Mac keyboard. To drag a Mac window onto the Linux screen, choose **Extra monitor** instead.
+
+1. On the Mac, choose **Host**. On Linux, choose **Viewer → Share mouse and keyboard**. Select the Linux screen’s position relative to the Mac, or choose **Shortcut only**.
+2. Select the Mac, enter its eight-digit pairing code and click **Request sharing**. Verify the Mac’s certificate fingerprint if prompted. Compare the six-digit number on both computers before clicking **Numbers match · Allow** on the Mac.
+3. On Wayland, allow remote interaction with both keyboard and pointer. On the Mac, allow **Accessibility** under **System Settings → Privacy & Security** if prompted, then reconnect. Input starts on the Mac.
+4. Push through the chosen edge or press **Ctrl + Option + Space** to switch computers. The shortcut works in both directions, including on Wayland desktops that only support relative motion. Choose **Stop sharing** on either computer to end the session.
+
+One Linux computer can share input alongside four extra displays. This connection uses an encrypted WebSocket and sends no video, clipboard or files. It requires neither a virtual display nor Screen Recording access. See the [Linux setup and controls](VIEWER.md#share-mouse-and-keyboard) for dependencies and key mapping.
 
 ## Host setup
 
@@ -56,7 +68,7 @@ To end a session, disconnect the viewer or remove it from **Connected displays**
 | [Windows 10 or 11 x64](#windows-10-or-11-x64) | Uses a virtual display you create in advance | Virtual Display Driver and GStreamer |
 | [Linux x64](#linux-gnome-on-wayland) | Creates a temporary display through Mutter | GNOME on Wayland, PipeWire and GStreamer |
 
-These requirements apply to the host. A browser viewer needs no virtual display driver. The desktop interface on Windows and Linux also needs [SDL2](VIEWER.md#install).
+These requirements apply to hosting extra displays. A browser viewer needs no virtual display driver. The desktop interface on Windows and Linux also needs [SDL2](VIEWER.md#install).
 
 **Testing status.** Live Mac capture has been tested with local Chrome viewers. Native Windows and Linux capture, hardware encoding on those systems and multi-computer network sessions still need on-device validation. See [viewer test results and limitations](https://github.com/Krakaw/remote-screen/blob/main/docs/native-viewer-validation.md).
 
@@ -110,7 +122,7 @@ The host tries NVIDIA NVENC, VA-API and then the x264 software encoder. Check `g
 | Windows x64 | [`remote-screen-windows-x64.zip`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-windows-x64.zip) | `remote-screen-windows-x64.exe` |
 | Linux x64 | [`remote-screen-linux-x64.zip`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-linux-x64.zip) | `./remote-screen-linux-x64` |
 
-The Mac app is ad hoc signed and has no Apple notarization. The Windows executable is unsigned. On Windows and Linux, [install SDL2 and GStreamer](VIEWER.md#install). Hosting also requires [platform-specific setup](#host-setup).
+The Mac app is ad hoc signed and has no Apple notarization. The Windows executable is unsigned. On Windows and Linux, [install SDL2 and the dependencies for your chosen mode](VIEWER.md#install). Hosting also requires [platform-specific setup](#host-setup).
 
 The [latest release](https://github.com/Krakaw/remote-screen/releases/latest) includes [SHA-256 checksums](https://github.com/Krakaw/remote-screen/releases/latest/download/SHA256SUMS.txt) for the DMG and all three ZIPs. Compare your file with the matching entry using `shasum -a 256` on macOS, `Get-FileHash` in PowerShell or `sha256sum` on Linux.
 
@@ -179,7 +191,7 @@ Allow inbound traffic on the host from your trusted network only. **Never forwar
 
 | Default port | Purpose | If it fails |
 | --- | --- | --- |
-| TCP 8484 | Viewer page, pairing and signaling | Check the address, firewall and Wi-Fi client isolation. |
+| TCP 8484 | Viewer page, pairing, signaling and input sharing | Check the address, firewall and Wi-Fi client isolation. |
 | UDP 48484 | Desktop host discovery via IPv4 multicast to 239.255.84.84 | If multicast is blocked, paste the viewer address manually. |
 | UDP 8485–8500 | WebRTC media and cursor data, one port per viewer | If pairing succeeds but the stream times out, check UDP connectivity. |
 
@@ -189,7 +201,7 @@ To bind the viewer page to one interface, pass `-listen 192.168.1.20:8484` with 
 
 ### Pairing and access
 
-- The dashboard listens separately on a random loopback port. Local users who can access it can manage displays. The host reuses its pairing code across restarts and role changes. Click the refresh icon to generate and save a new code without interrupting current streams. The default HTTPS certificate still changes at restart. To revoke a viewer's access, refresh the code and disconnect that viewer. Ten incorrect attempts trigger a temporary lockout.
+- The dashboard listens separately on a random loopback port. Local users who can access it can manage displays and approve or stop input sharing. The host reuses its pairing code across restarts and role changes. Refreshing the code ends input sharing and leaves current display streams running. To revoke a display viewer's access, refresh the code and disconnect that viewer. The default HTTPS certificate changes at restart. Ten incorrect attempts trigger a temporary lockout.
 - The host stores its eight-digit code in `Remote Screen/pairing-code` under your user configuration directory (`~/Library/Application Support` on macOS, `%AppData%` on Windows, or `$XDG_CONFIG_HOME` with a default of `~/.config` on Linux). Keep this file private. Test-pattern and HTTP hosts use separate codes. Removing the file while the host is stopped generates a fresh code at the next start.
 - Use `-cert host.pem -key host-key.pem` for a certificate your browsers trust. Open the matching hostname or IP. The optional `-http` flag exposes the pairing code and signaling in clear text. WebRTC still encrypts the media, but an attacker could tamper with the connection setup. Use it only for tests on an isolated trusted network.
 

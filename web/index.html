@@ -50,6 +50,20 @@
    </div>
    <div class="art"><img src="landscape.svg" alt="An extended landscape across a monitor and a laptop"></div>
   </div>
+  <section id="inputSharing" hidden aria-labelledby="inputTitle">
+   <h2 id="inputTitle">Mouse and keyboard</h2>
+   <div class="row">
+    <div aria-live="polite">
+     <strong id="inputStatus"></strong>
+     <p id="inputInfo"></p>
+     <output id="inputCheck" hidden></output>
+    </div>
+    <div class="inputActions">
+     <button id="stopInput" hidden>Stop sharing</button>
+     <button id="approveInput" hidden>Numbers match · Allow</button>
+    </div>
+   </div>
+  </section>
   <h2>Connected displays <span id="count">0</span></h2>
   <div id="displays"></div>
   <template id="row"><div class="row">
@@ -83,6 +97,7 @@
    </div>
    <label hidden id="retinaRow"><input type="checkbox" id="retina"> Larger Mac text and controls (2×)</label>
    <button class="primary" id="connect">Connect display <span aria-hidden="true">→</span></button>
+   <p id="linuxInput" hidden>To use the Mac’s mouse and keyboard in Linux apps, choose Viewer in the Linux desktop app.</p>
    <p id="feedback" role="alert" hidden></p>
   </form>
  </section>

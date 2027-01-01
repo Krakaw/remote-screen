@@ -113,10 +113,11 @@ func (e Endpoint) tlsConfig(approved string) (*tls.Config, error) {
 }
 
 type HostInfo struct {
-	Platform   string
-	Demo       bool
-	LiveResize bool
-	HEVC       bool
+	Platform     string
+	Demo         bool
+	LiveResize   bool
+	HEVC         bool
+	InputSharing bool
 }
 
 func (e Endpoint) info(ctx context.Context, cfg *tls.Config) (HostInfo, error) {
@@ -160,8 +161,22 @@ func (e Endpoint) pair(ctx context.Context, pin string, request protocol.Request
 	if info.Platform != "darwin" || info.Demo || request.Width < 2560 {
 		request.Retina = false
 	}
+	ws, err := e.socket(ctx, cfg, "/stream")
+	if err != nil {
+		return nil, err
+	}
+	ws.SetReadLimit(128 << 10)
+	ws.SetWriteDeadline(time.Now().Add(4 * time.Second))
+	if err = ws.WriteJSON(request); err != nil {
+		ws.Close()
+		return nil, err
+	}
+	return &pairing{ws, info, protocol.Screen{Mode: request.Mode, Retina: request.Retina}}, nil
+}
+
+func (e Endpoint) socket(ctx context.Context, cfg *tls.Config, path string) (*websocket.Conn, error) {
 	d := websocket.Dialer{TLSClientConfig: cfg, HandshakeTimeout: 6 * time.Second}
-	ws, resp, err := d.DialContext(ctx, "wss://"+e.Host+"/stream", http.Header{"Origin": {"https://" + e.Host}})
+	ws, resp, err := d.DialContext(ctx, "wss://"+e.Host+path, http.Header{"Origin": {"https://" + e.Host}})
 	if err != nil {
 		if resp != nil {
 			resp.Body.Close()
@@ -171,11 +186,5 @@ func (e Endpoint) pair(ctx context.Context, pin string, request protocol.Request
 		}
 		return nil, errors.New("Could not open the secure pairing connection")
 	}
-	ws.SetReadLimit(128 << 10)
-	ws.SetWriteDeadline(time.Now().Add(4 * time.Second))
-	if err = ws.WriteJSON(request); err != nil {
-		ws.Close()
-		return nil, err
-	}
-	return &pairing{ws, info, protocol.Screen{Mode: request.Mode, Retina: request.Retina}}, nil
+	return ws, nil
 }

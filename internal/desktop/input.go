@@ -1,0 +1,109 @@
+package desktop
+
+import "remote-screen/internal/input"
+
+var inputSides = []string{input.Right, input.Below, input.Left, input.Above, input.Shortcut}
+
+func sideName(side string) string {
+	switch side {
+	case input.Left:
+		return "Left"
+	case input.Right:
+		return "Right"
+	case input.Above:
+		return "Above"
+	case input.Below:
+		return "Below"
+	default:
+		return "Shortcut only"
+	}
+}
+
+func (p *painter) inputOptions(x, y, w int) {
+	a, b := ink, white
+	bgA, bgB := paper, charcoal
+	if p.side == "" {
+		a, b, bgA, bgB = b, a, bgB, bgA
+	}
+	p.button("displayOption", x, y-27, 148, 41, "Extra monitor", a, bgA)
+	p.button("inputOption", x+155, y-27, w-155, 41, "Share mouse and keyboard", b, bgB)
+}
+
+func (p *painter) inputFocus(x, y, w int, state input.Status) {
+	label, fg, bg := "Controlling the Mac", ink, paper
+	if state.Remote {
+		label, fg, bg = "Controlling Linux", 0x1d654b, 0xe5f4ec
+	}
+	p.box(x, y, w, 62, 10, bg)
+	p.text(x+17, y+38, -19, fg, label)
+	label = sideName(state.Side)
+	p.text(x+w-17-p.measure(14, label), y+37, 14, fg, label)
+	help := map[string]string{
+		input.Right:    "Push through the Mac’s right edge to enter Linux.",
+		input.Left:     "Push through the Mac’s left edge to enter Linux.",
+		input.Above:    "Push through the Mac’s top edge to enter Linux.",
+		input.Below:    "Push through the Mac’s bottom edge to enter Linux.",
+		input.Shortcut: "Edge switching is off for this connection.",
+	}[state.Side]
+	if state.Remote && state.Side != input.Shortcut {
+		help = "Push back through the same edge to return."
+		if state.Relative {
+			help = "Use the shortcut to return on this desktop."
+		}
+	}
+	p.text(x, y+94, 14, ink, help)
+	p.text(x, y+119, 14, ink, "Press Ctrl + Option + Space on the Mac to switch.")
+}
+
+func (p *painter) viewerInput(x, y, w int) {
+	s := p.inputState
+	title, action := "Requesting sharing…", "Cancel"
+	switch {
+	case s.Pending:
+		title = "Check the request on the Mac"
+		p.text(x, y+98, 15, ink, "Compare this number with the Mac’s host window")
+		p.text(x, y+121, 15, ink, "or dashboard before approving the request.")
+		p.box(x, y+150, w, 71, 10, paper)
+		p.text(x+(w-p.measure(-30, s.Check))/2, y+196, -30, ink, s.Check)
+	case s.Ready:
+		title, action = "Sharing mouse and keyboard", "Stop sharing"
+		p.inputFocus(x, y+81, w, s)
+		p.text(x, y+241, 14, muted, "Minimize this window to use your own apps.")
+	case s.Side != "":
+		title = "Allow input on Linux"
+		p.text(x, y+101, 15, ink, "If prompted, allow remote interaction with both")
+		p.text(x, y+124, 15, ink, "the pointer and keyboard.")
+	}
+	p.text(x, y+11, -23, ink, title)
+	p.text(x, y+48, 15, muted, p.clip(p.conn.Host, 15, w))
+	p.button("cancel", x, y+279, w, 46, action, white, orange)
+}
+
+func (p *painter) hostInput(x, y, w int) {
+	s := p.info.Input
+	title := "Sharing mouse and keyboard"
+	if s.Pending {
+		title = "Share with Linux?"
+	}
+	p.text(x, y+11, -23, ink, title)
+	p.text(x, y+49, 15, muted, s.IP+"   ·   "+sideName(s.Side))
+	if s.Pending {
+		p.text(x, y+83, 14, ink, "When you switch, Linux receives your keystrokes")
+		p.text(x, y+104, 14, ink, "and clicks. Check this number on Linux first.")
+		p.box(x, y+121, w, 59, 10, paper)
+		p.text(x+(w-p.measure(-30, s.Check))/2, y+160, -30, ink, s.Check)
+		p.button("stopInput", x, y+198, 106, 46, "Decline", ink, paper)
+		p.button("approveInput", x+118, y+198, w-118, 46, "Numbers match · Allow", white, orange)
+	} else if s.Ready {
+		p.inputFocus(x, y+80, w, s)
+	} else {
+		p.text(x, y+113, 15, ink, "Waiting for input permissions…")
+		p.text(x, y+145, 14, muted, "Allow remote interaction on Linux and Accessibility")
+		p.text(x, y+165, 14, muted, "on the Mac if prompted.")
+	}
+	if !s.Pending {
+		p.button("stopInput", x, y+226, w, 43, "Stop sharing", white, orange)
+	}
+	p.button("dashboard", x, y+280, 202, 43, "Open dashboard", ink, paper)
+	p.button("stopHost", x+214, y+280, w-214, 43, "Stop hosting", ink, paper)
+}

@@ -37,12 +37,13 @@ import (
 var assets embed.FS
 
 type settings struct {
-	URLs        []string
-	Fingerprint string
-	Platform    string
-	Demo        bool
-	LiveResize  bool
-	HEVC        bool
+	URLs         []string
+	Fingerprint  string
+	Platform     string
+	Demo         bool
+	LiveResize   bool
+	HEVC         bool
+	InputSharing bool
 }
 
 // AppKit requires its event loop on the process main thread.
@@ -161,7 +162,7 @@ func startHost(opts hostOptions) (*runningHost, error) {
 		public.Close()
 		return nil, err
 	}
-	cfg := settings{Platform: runtime.GOOS, Demo: opts.demo, LiveResize: runtime.GOOS == "darwin", HEVC: hasHEVCEncoder()}
+	cfg := settings{InputSharing: runtime.GOOS == "darwin" && !opts.plain && !opts.demo, Platform: runtime.GOOS, Demo: opts.demo, LiveResize: runtime.GOOS == "darwin", HEVC: hasHEVCEncoder()}
 	source := capture
 	if opts.demo {
 		source = pattern
@@ -213,7 +214,7 @@ func startHost(opts hostOptions) (*runningHost, error) {
 func (h *runningHost) Errors() <-chan error { return h.issues }
 func (h *runningHost) Info() desktop.HostInfo {
 	s := h.status()
-	return desktop.HostInfo{Addresses: s.URLs, Code: s.Code, Fingerprint: s.Fingerprint, Connected: len(s.Displays), Dashboard: h.dashboardURL}
+	return desktop.HostInfo{Addresses: s.URLs, Code: s.Code, Fingerprint: s.Fingerprint, Connected: len(s.Displays), Input: s.Input, Dashboard: h.dashboardURL}
 }
 func (h *runningHost) Stop() {
 	h.cancel()
@@ -292,8 +293,11 @@ func (h *host) site(m *http.ServeMux) http.Handler {
 func (h *host) viewer() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /stream", h.stream)
+	if h.cfg.InputSharing {
+		m.HandleFunc("GET /input", h.shareInput)
+	}
 	m.HandleFunc("GET /mode", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(settings{Demo: h.cfg.Demo, Platform: h.cfg.Platform, LiveResize: h.cfg.LiveResize, HEVC: h.cfg.HEVC})
+		json.NewEncoder(w).Encode(settings{Demo: h.cfg.Demo, Platform: h.cfg.Platform, LiveResize: h.cfg.LiveResize, HEVC: h.cfg.HEVC, InputSharing: h.cfg.InputSharing})
 	})
 	return h.site(m)
 }
@@ -322,6 +326,11 @@ func (h *host) dashboard(addr string) http.Handler {
 			if err := h.rotate(); err != nil {
 				log.Printf("Cannot save new pairing code: %v", err)
 				http.Error(w, "Could not save a new pairing code. The previous code is still active.", http.StatusInternalServerError)
+				return
+			}
+		case "approveInput", "stopInput":
+			if !h.controlInput(action.ID, action.Action == "approveInput") {
+				http.Error(w, "Request expired", http.StatusConflict)
 				return
 			}
 		case "disconnect":

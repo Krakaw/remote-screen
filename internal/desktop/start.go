@@ -7,18 +7,20 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 
+	"remote-screen/internal/input"
 	"remote-screen/internal/protocol"
 	"remote-screen/internal/viewer"
 	"remote-screen/internal/viewer/platform"
 )
 
 type options struct {
-	detectSize, detectScale                     bool
-	host, mode, pin, code                       string
+	detectSize, detectScale, swapCommand        bool
+	host, mode, pin, code, side                 string
 	index                                       int
 	retina, software, fullscreen, stats, native bool
 	duration                                    time.Duration
@@ -30,8 +32,11 @@ func Run(ctx context.Context, args []string, chooseRole bool, start StartHost) e
 	flags := flag.NewFlagSet("remote-screen viewer", flag.ContinueOnError)
 	var o options
 	var size string
-	var headless, input bool
+	var headless, stdin bool
 	flags.StringVar(&o.host, "host", "", "host address (paste complete pairing links only into the window)")
+	if runtime.GOOS == "linux" {
+		flags.StringVar(&o.side, "input", "", "preselect Mac input sharing (right, left, above, below or shortcut)")
+	}
 	flags.StringVar(&o.pin, "fingerprint", "", "verified SHA-256 of the host certificate")
 	flags.StringVar(&size, "size", "auto", "display resolution, e.g. 1920x1080")
 	flags.StringVar(&o.mode, "playback", savedMode(), "auto, desktop or video")
@@ -41,13 +46,16 @@ func Run(ctx context.Context, args []string, chooseRole bool, start StartHost) e
 	flags.BoolVar(&o.stats, "stats", false, "show diagnostics")
 	flags.BoolVar(&o.software, "software", false, "request software H.264 decoding")
 	flags.BoolVar(&headless, "headless", false, "run decoder and presentation checks without a window")
-	flags.BoolVar(&input, "code-stdin", false, "read pairing code from standard input and connect")
+	flags.BoolVar(&stdin, "code-stdin", false, "read pairing code from standard input and connect")
 	flags.DurationVar(&o.duration, "duration", 0, "stop after this duration, e.g. 30s")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
 		return errors.New("Use viewer -host ADDRESS to specify the host")
+	}
+	if o.side != "" && (headless || !input.ValidSide(o.side)) {
+		return errors.New("Input sharing requires a desktop window and a valid position")
 	}
 	o.detectScale = true
 	flags.Visit(func(f *flag.Flag) {
@@ -74,7 +82,7 @@ func Run(ctx context.Context, args []string, chooseRole bool, start StartHost) e
 	if strings.Contains(o.host, "#") {
 		return errors.New("Keep pairing codes out of command arguments. Paste the link into the viewer or use -code-stdin")
 	}
-	if input || headless {
+	if stdin || headless {
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		o.code = strings.ReplaceAll(strings.TrimSpace(line), " ", "")
 		if !viewer.ValidCode(o.code) {

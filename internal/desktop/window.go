@@ -7,10 +7,13 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"remote-screen/internal/input"
 	"remote-screen/internal/protocol"
 	"remote-screen/internal/update"
 	"remote-screen/internal/viewer"
@@ -25,6 +28,7 @@ const (
 	verify
 	connecting
 	watching
+	sharing
 	disconnecting
 	choose
 	hosting
@@ -59,6 +63,9 @@ type app struct {
 	mouse                         image.Point
 	hideAt, refresh               time.Time
 	display                       *viewer.Display
+	canReceiveInput               bool
+	inputUpdates                  <-chan input.Status
+	inputState                    input.Status
 	conn                          viewer.Endpoint
 	ctx                           context.Context
 	stop                          context.CancelFunc
@@ -118,7 +125,7 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 			o.retina = true
 		}
 	}
-	a := app{startHost: start, win: w, options: o, ctx: ctx, dirty: true, focus: "host", painter: newPainter(), mouse: image.Pt(-1, -1)}
+	a := app{canReceiveInput: runtime.GOOS == "linux", startHost: start, win: w, options: o, ctx: ctx, dirty: true, focus: "host", painter: newPainter(), mouse: image.Pt(-1, -1)}
 	defer a.closeHost()
 	defer a.stopBrowsing()
 	if chooseRole {
@@ -142,7 +149,7 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 	if o.host != "" {
 		a.focus = "code"
 	}
-	if o.code != "" {
+	if o.code != "" && o.side == "" {
 		a.start()
 	}
 	defer func() {
@@ -157,8 +164,8 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 	previousWall := time.Now().UnixMilli()
 	for ctx.Err() == nil {
 		nowWall := time.Now().UnixMilli()
-		if nowWall-previousWall > 10000 && a.phase >= probing && a.phase <= watching {
-			a.disconnect("Display suspended. Pair again to reconnect.")
+		if nowWall-previousWall > 10000 && a.phase >= probing && a.phase <= sharing {
+			a.disconnect("Session suspended. Pair again to reconnect.")
 		}
 		previousWall = nowWall
 		for i := 0; i < 64; i++ {
@@ -189,6 +196,8 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 			} else {
 				a.installed = true
 			}
+		case state := <-a.inputUpdates:
+			a.inputState, a.dirty = state, true
 		case r := <-a.done:
 			a.finish(r)
 		default:
@@ -303,13 +312,32 @@ func (a *app) start() {
 func (a *app) connect(pin string) {
 	a.phase = connecting
 	a.dirty = true
-	a.display = viewer.NewDisplay(a.mode)
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.stop = cancel
 	ch := make(chan result, 1)
 	a.done = ch
 	o := a.options
 	o.pin = pin
+	if o.side != "" {
+		a.phase = sharing
+		updates := make(chan input.Status, 1)
+		a.inputUpdates = updates
+		endpoint := a.conn
+		go func() {
+			req := input.Request{Code: o.code, Side: o.side, SwapCommand: o.swapCommand}
+			err := viewer.ShareInput(ctx, endpoint, o.pin, req, input.Open, func(s input.Status) {
+				// A busy or minimized UI must not delay Linux input or cleanup.
+				select {
+				case <-updates:
+				default:
+				}
+				updates <- s
+			})
+			ch <- result{err: err}
+		}()
+		return
+	}
+	a.display = viewer.NewDisplay(a.mode)
 	d, e := a.display, a.conn
 	go func() { ch <- result{err: run(ctx, o, e, d)} }()
 }
@@ -317,6 +345,8 @@ func (a *app) finish(r result) {
 	a.stop()
 	a.done = nil
 	a.stop = nil
+	a.inputUpdates = nil
+	a.inputState = input.Status{}
 	a.dirty = true
 	if a.display != nil {
 		a.display.Close()
@@ -366,8 +396,8 @@ func (a *app) hit(p image.Point) string {
 }
 func (a *app) handle(e platform.Event) {
 	if e.Kind == "sleep" {
-		if a.phase >= probing && a.phase <= watching {
-			a.disconnect("Display suspended. Pair again to reconnect.")
+		if a.phase >= probing && a.phase <= sharing {
+			a.disconnect("Session suspended. Pair again to reconnect.")
 		}
 		a.dirty = true
 		return
@@ -520,18 +550,38 @@ func (a *app) handle(e platform.Event) {
 		}
 		a.selected = false
 		a.status = ""
+	case "inputOption", "displayOption":
+		if a.canReceiveInput {
+			if key == "displayOption" {
+				a.side = ""
+			} else if a.side == "" {
+				a.side = input.Right
+			}
+			a.status = ""
+		}
 	case "left", "right":
 		delta := 1
 		if key == "left" {
 			delta = -1
 		}
-		a.index = (a.index + len(protocol.Modes) + delta) % len(protocol.Modes)
+		if a.side != "" {
+			i := slices.Index(inputSides, a.side)
+			a.side = inputSides[(i+len(inputSides)+delta)%len(inputSides)]
+		} else {
+			a.index = (a.index + len(protocol.Modes) + delta) % len(protocol.Modes)
+		}
+	case "swapCommand":
+		if a.side != "" {
+			a.swapCommand = !a.swapCommand
+		}
 	case "retina":
 		if protocol.Modes[a.index].Width >= 2560 {
 			a.retina = !a.retina
 		}
 	case "return", "connect":
-		a.start()
+		if a.side == "" || e.Kind == "click" {
+			a.start()
+		}
 	}
 }
 func modePath() string {

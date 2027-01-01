@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"remote-screen/internal/input"
 	"remote-screen/internal/viewer"
 )
 
@@ -21,6 +22,7 @@ type HostInfo struct {
 	Addresses                    []string
 	Code, Fingerprint, Dashboard string
 	Connected                    int
+	Input                        input.Status
 }
 
 // ShowSettings opens native preferences on platforms that provide them.
@@ -65,6 +67,11 @@ func (a *app) hostAction(key string) {
 		}
 	case hosting, confirmStop:
 		switch key {
+		case "approveInput", "stopInput":
+			if h, ok := a.server.(interface{ ControlInput(int, bool) }); ok && a.info.Input.ID != 0 {
+				h.ControlInput(a.info.Input.ID, key == "approveInput")
+				a.refresh = time.Time{}
+			}
 		case "dashboard":
 			if err := a.server.OpenDashboard(); err != nil {
 				a.status = "Open " + a.info.Dashboard + " on this computer."
@@ -72,7 +79,7 @@ func (a *app) hostAction(key string) {
 		case "nextAddress":
 			a.address = (a.address + 1) % len(a.info.Addresses)
 		case "stopHost":
-			if a.server.Info().Connected > 0 && a.phase != confirmStop {
+			if info := a.server.Info(); (info.Connected > 0 || info.Input.ID != 0) && a.phase != confirmStop {
 				a.phase = confirmStop
 			} else {
 				a.endHost("")
@@ -113,7 +120,7 @@ func (a *app) updateHost(now time.Time) {
 		if !now.Before(a.refresh) {
 			a.refresh = now.Add(500 * time.Millisecond)
 			info := a.server.Info()
-			if info.Code != a.info.Code || info.Connected != a.info.Connected {
+			if info.Code != a.info.Code || info.Connected != a.info.Connected || info.Input != a.info.Input {
 				a.info = info
 				a.dirty = true
 			}
@@ -138,6 +145,7 @@ func (a *app) closeHost() {
 
 func (a *app) back() {
 	a.phase = choose
+	a.side, a.swapCommand = "", false
 	a.code, a.pin, a.status = "", "", ""
 	a.conn = viewer.Endpoint{}
 	a.selected = false
@@ -152,7 +160,11 @@ func (p *painter) fingerprint(x, y, w int, fp string) {
 }
 
 func (p *painter) message(x, y, w int) {
-	line, rest := "", strings.TrimSpace(p.status)
+	p.messageText(x, y, w, p.status)
+}
+
+func (p *painter) messageText(x, y, w int, text string) {
+	line, rest := "", strings.TrimSpace(text)
 	for rest != "" {
 		word, tail, _ := strings.Cut(rest, " ")
 		next := strings.TrimSpace(line + " " + word)

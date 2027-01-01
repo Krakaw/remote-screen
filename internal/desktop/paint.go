@@ -9,6 +9,7 @@ import (
 	"image/draw"
 	"image/png"
 	"math"
+	"runtime"
 	"strings"
 	"time"
 
@@ -118,7 +119,7 @@ func (p *painter) button(id string, x, y, w, h int, label string, fg, bg int) {
 		switch bg {
 		case orange:
 			bg = 0xa73514
-		case 0x383e40:
+		case charcoal, 0x383e40:
 			bg = 0x51595b
 		default:
 			bg = 0xdedfdc
@@ -127,6 +128,16 @@ func (p *painter) button(id string, x, y, w, h int, label string, fg, bg int) {
 	p.box(x, y, w, h, 8, bg)
 	p.text(x+(w-p.measure(-14, label))/2, y+h/2+5, -14, fg, label)
 }
+func (p *painter) check(id string, x, y, w int, checked bool, label string) {
+	p.boxes[id] = p.rect(x, y-4, w, 26)
+	p.box(x, y, 18, 18, 4, border)
+	p.box(x+1, y+1, 16, 16, 3, white)
+	if checked {
+		p.box(x+3, y+3, 12, 12, 2, orange)
+	}
+	p.text(x+27, y+14, 14, ink, label)
+}
+
 func (p *painter) field(id string, x, y, w int, label, s, placeholder string) {
 	p.text(x, y, 14, ink, label)
 	c := border
@@ -200,13 +211,18 @@ func (a *app) paint() *image.RGBA {
 		left := cardW - 444
 		artW := left - 50
 		xdraw.CatmullRom.Scale(p.img, p.rect(x+25, y+80, artW, artW*274/500), p.scene, p.scene.Bounds(), draw.Over, nil)
-		p.text(x+30, y+315, -17, ink, "Extend your desktop")
+		title := "Extend your desktop"
 		first, second := "Select a nearby host or paste its viewer link.", "Use the host’s mouse and keyboard."
 		if a.phase == choose {
 			first, second = "Use up to four computers as extra monitors.", "Connect them on a trusted local network."
 		} else if a.phase >= hosting {
 			first, second = "Choose Viewer on the other computer.", "Compare the fingerprints before pairing."
 		}
+		if p.side != "" || (p.phase >= hosting && p.info.Input.ID != 0) {
+			title = "Share mouse and keyboard"
+			first, second = "Use the Mac’s controls in Linux apps.", "Each computer keeps its own desktop."
+		}
+		p.text(x+30, y+315, -17, ink, title)
 		p.text(x+30, y+341, 14, muted, first)
 		p.text(x+30, y+362, 14, muted, second)
 		p.box(x+left, y+30, 1, 356, 0, 0xe6e4df)
@@ -235,9 +251,17 @@ func (p *painter) form(x, y, w int) {
 		p.text(x, y+13, -25, ink, "Choose a role")
 		p.text(x, y+51, 15, muted, "Which computer is this?")
 		p.button("startHost", x, y+82, w, 50, "Host", white, orange)
-		p.text(x, y+157, 14, ink, "Extend this desktop onto other computers.")
+		hostLabel := "Extend this desktop onto other computers."
+		if runtime.GOOS == "darwin" {
+			hostLabel = "Extend this desktop or share input with Linux."
+		}
+		p.text(x, y+157, 14, ink, hostLabel)
 		p.button("viewer", x, y+191, w, 50, "Viewer", white, charcoal)
-		p.text(x, y+266, 14, ink, "Use this screen as an extra monitor.")
+		viewerLabel := "Use this screen as an extra monitor."
+		if p.canReceiveInput {
+			viewerLabel = "Add a monitor or use a Mac’s mouse and keyboard."
+		}
+		p.text(x, y+266, 14, ink, viewerLabel)
 		if p.release.Tag != "" {
 			p.button("update", x, y+284, w, 38, "Install update "+p.release.Tag, ink, paper)
 			p.message(x, y+342, w)
@@ -247,6 +271,10 @@ func (p *painter) form(x, y, w int) {
 			p.text(x, y+322, 13, muted, "You can switch roles later.")
 		}
 	case hosting:
+		if p.info.Input.ID != 0 {
+			p.hostInput(x, y, w)
+			return
+		}
 		p.text(x, y, -25, ink, "Hosting this desktop")
 		p.text(x, y+35, 14, muted, "Viewer address")
 		addr := p.info.Addresses[p.address]
@@ -260,57 +288,72 @@ func (p *painter) form(x, y, w int) {
 		p.fingerprint(x, y+150, w, p.info.Fingerprint)
 		p.button("dashboard", x, y+266, 202, 43, "Open dashboard", white, orange)
 		p.button("stopHost", x+214, y+266, w-214, 43, "Stop hosting", ink, paper)
-		if p.status != "" {
+		if p.info.Input.Error != "" {
+			p.messageText(x, y+331, w, p.info.Input.Error)
+		} else if p.status != "" {
 			p.message(x, y+331, w)
 		}
 	case confirmStop:
 		p.text(x, y+45, -25, ink, "Stop hosting?")
-		p.text(x, y+93, 15, ink, "This will disconnect all connected displays.")
+		p.text(x, y+93, 15, ink, "This will disconnect all viewers.")
 		p.button("keepHost", x, y+146, 180, 45, "Keep hosting", ink, paper)
 		p.button("stopHost", x+192, y+146, w-192, 45, "Stop hosting", white, orange)
 	case stoppingHost:
 		p.text(x, y+88, -25, ink, "Stopping host…")
 	case setup:
-		p.text(x, y, -25, ink, "Connect a display")
+		if p.canReceiveInput {
+			p.inputOptions(x, y, w)
+		} else {
+			p.text(x, y, -25, ink, "Connect a display")
+		}
 		p.field("host", x, y+38, w, "Viewer address", p.host, "https://192.168.1.20:8484")
 		code := p.code
 		if len(code) > 4 {
 			code = code[:4] + " " + code[4:]
 		}
 		p.field("code", x, y+118, 146, "Pairing code", code, "0000 0000")
-		p.text(x+166, y+118, 14, ink, "Display resolution")
+		setting := "Display resolution"
+		if p.side != "" {
+			setting = "Position relative to Mac"
+		}
+		p.text(x+166, y+118, 14, ink, setting)
 		p.box(x+166, y+128, w-166, 45, 9, border)
 		p.box(x+167, y+129, w-168, 43, 8, white)
 		p.button("left", x+171, y+133, 34, 35, "‹", ink, paper)
 		p.button("right", x+w-39, y+133, 34, 35, "›", ink, paper)
 		label := resolution(protocol.Modes[p.index])
+		if p.side != "" {
+			label = sideName(p.side)
+		}
 		p.text(x+275-p.measure(15, label)/2, y+156, 15, ink, label)
 		enabled := protocol.Modes[p.index].Width >= 2560
-		if enabled {
-			p.boxes["retina"] = p.rect(x, y+187, w, 30)
-			p.box(x, y+193, 18, 18, 4, border)
-			p.box(x+1, y+194, 16, 16, 3, white)
-			if p.retina {
-				p.box(x+3, y+196, 12, 12, 2, orange)
-			}
-			p.text(x+27, y+207, 14, ink, "Larger Mac text and controls (2×)")
+		action := "Connect display"
+		if p.side != "" {
+			action = "Request sharing"
+			p.text(x, y+194, 14, ink, "Allow this Mac to control your Linux desktop.")
+			p.check("swapCommand", x, y+201, w, p.swapCommand, "Swap Command and Control on Linux")
+		} else if enabled {
+			p.check("retina", x, y+193, w, p.retina, "Larger Mac text and controls (2×)")
 		} else {
 			p.text(x, y+207, 13, muted, "Full screen adjusts automatically with a Mac host.")
 		}
-		p.button("connect", x, y+231, w, 47, "Connect display", white, orange)
-		p.nearbyControls(x, y+290, w)
+		p.button("connect", x, y+231, w, 47, action, white, orange)
+		p.nearbyControls(x, y+286, w)
 		if p.status != "" {
-			p.message(x, y+345, w)
+			p.message(x, y+341, w)
 		}
+	case sharing:
+		p.viewerInput(x, y, w)
 	case verify:
 		p.text(x, y, -24, ink, "Verify the host")
 		p.text(x, y+39, 15, ink, p.clip(p.conn.Host, 15, w))
 		p.text(x, y+74, 14, muted, "Compare this SHA-256 fingerprint with the one")
 		p.text(x, y+94, 14, muted, "on the host before sending your code.")
 		p.fingerprint(x, y+113, w, p.conn.Fingerprint)
-		p.button("cancel", x, y+244, 98, 46, "Cancel", ink, paper)
-		p.button("approve", x+110, y+244, w-110, 46, "Fingerprint matches", white, orange)
-		p.text(x, y+324, 13, muted, "Approval only applies to this connection.")
+		p.text(x, y+253, 13, muted, "Approval only applies to this connection.")
+		// Keep approval outside the preceding Connect button's hit area.
+		p.button("cancel", x, y+286, 98, 46, "Cancel", ink, paper)
+		p.button("approve", x+110, y+286, w-110, 46, "Fingerprint matches", white, orange)
 	default:
 		label := map[phase]string{probing: "Checking the host…", connecting: "Connecting display…", disconnecting: "Disconnecting…"}[p.phase]
 		p.text(x, y+78, -23, ink, label)

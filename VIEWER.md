@@ -1,6 +1,6 @@
 # Remote Screen · Viewer
 
-Open Remote Screen on both computers. Choose **Host** on the primary computer and **Viewer** on the extra one. Both roles are included in the same executable. See the [host setup](README.md#host-setup) to prepare a computer for hosting. The host controls the desktop, mouse and keyboard. Use one viewer per extra screen on a trusted local network. Audio and remote input are unsupported.
+Open Remote Screen on both computers. Choose **Host** on the primary computer and **Viewer** on the extra one. Both roles are included in the same executable. See the [host setup](README.md#host-setup) to prepare a computer for hosting. Use a trusted local network. **Extra monitor** displays the host desktop. On Linux, [Share mouse and keyboard](#share-mouse-and-keyboard) lets you control Linux apps from a Mac. Audio is unsupported.
 
 ## Install
 
@@ -8,7 +8,7 @@ Get the [latest release](https://github.com/Krakaw/remote-screen/releases/latest
 
 - **macOS 13+, Apple silicon or Intel** — Open **Remote Screen.app**. Allow local network access when prompted. The bundle includes the viewer and uses system VideoToolbox and Metal. The local build is ad hoc signed and has no Apple notarization.
 - **Windows x64** — Install the complete [GStreamer MSVC x86-64 runtime](https://gstreamer.freedesktop.org/download/) version 1.22 or newer. Add its `bin` folder to PATH or set `GSTREAMER_1_0_ROOT_MSVC_X86_64` to the installation directory. Place the 64-bit `SDL2.dll` from the [SDL2 Windows runtime](https://github.com/libsdl-org/SDL/releases?q=SDL2) beside `remote-screen-windows-x64.exe`. Start the executable and choose **Viewer**. Use a fresh terminal to see startup errors.
-- **Linux x64** — Install SDL2 and GStreamer 1.22 or newer with the H.264 parser and decoder plugins. On Debian or Ubuntu, run the commands below as a regular desktop user. X11 and Wayland use the same viewer binary.
+- **Linux x64** — Both modes require SDL2. For an extra monitor, also install GStreamer 1.22 or newer with the H.264 parser and decoder plugins. On Debian or Ubuntu, run the commands below as a regular desktop user. X11 and Wayland use the same viewer binary.
 
 ```sh
 sudo apt install libsdl2-2.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
@@ -26,6 +26,29 @@ The Windows and Linux builds use a shared GStreamer decoder and SDL2 renderer. T
 2. Check the resolution. The viewer selects a supported size based on the monitor at launch. Use the arrows to change it. On a Mac host, choose **Larger Mac text and controls (2×)** at 2560 × 1440 or 2560 × 1600 for a larger workspace scale. A Windows host uses the resolution provisioned in its display settings.
 3. Click **Connect display**. For the host's generated certificate, compare **all** SHA-256 digits with **Verify the host certificate** on the host dashboard. Click **Fingerprint matches** only if identical. Approval lasts for this connection. The host generates a fresh certificate at restart. A system-trusted certificate matching the host needs no manual approval. The viewer requires HTTPS.
 4. Arrange the new screen in the host's display settings. Move a window onto it using the host mouse. Close the viewer or click **Disconnect** to release its slot. Use **Switch role** on the pairing screen to return to the role picker. After disconnecting, the code stays in the viewer until you change hosts, switch roles or quit. Click **Connect display** to reconnect.
+
+## Share mouse and keyboard
+
+This mode needs the desktop app on both computers. The browser remains a display viewer. Use the Linux app in a logged-in desktop session as your regular user. On Debian or Ubuntu, install `libsdl2-2.0-0`. Input sharing skips GStreamer.
+
+| Linux session | Input support |
+| --- | --- |
+| X11 | Install `libxtst6`. The X server needs the XTEST extension. |
+| Wayland | Use a desktop with the Remote Desktop portal, such as GNOME with `xdg-desktop-portal-gnome`. Install `libei1` where available for precise pointer placement and edge return. Older portals may offer only relative movement. Minimal systems also need the desktop’s graphics drivers, typically `libegl1` and `libgl1`. |
+
+1. On the Mac, choose **Host** and keep its window or dashboard open. Use the normal HTTPS host. Sharing is unavailable in test-pattern and plain HTTP modes.
+2. On Linux, choose **Viewer → Share mouse and keyboard**. Pick where Linux sits relative to the Mac. Choose **Shortcut only** to disable automatic switching at the edges.
+3. Select the Mac or paste its viewer address. Enter the eight-digit code and click **Request sharing**. If asked, compare the full SHA-256 fingerprint with the Mac before sending your code.
+4. Compare the new six-digit number on both screens. On the Mac, check the requesting address and position, then choose **Numbers match · Allow** only if you recognize the request. Each connection needs approval.
+5. On Wayland, enable remote interaction and allow both keyboard and pointer. On the Mac, grant **Accessibility** to Remote Screen or the launching terminal in **System Settings → Privacy & Security** if prompted. Reopen the app if requested and start a new sharing request after granting access.
+
+The Mac has control first. Minimize the viewer and keep your Linux apps open. Press **Ctrl + Option + Space** on the Mac to switch either way. You can also push briefly past the chosen outer edge, away from corners, with no keys or buttons held. To return, push back across the same boundary. If the viewer says to use the shortcut, its desktop supplies relative motion only.
+
+Both windows indicate which computer receives input. The Mac menu bar also shows **Mac** or **Linux** while sharing. Linux uses its own keyboard layout. Command maps to Super, Option to Alt and Control to Ctrl. Choose **Swap Command and Control on Linux** before pairing to use Command+C for Ctrl+C and Control for Super.
+
+Choose **Stop sharing** in either app or on the Mac dashboard. If the session ends after a lock, secure text entry, permission change, display change or network interruption, reconnect explicitly. To use the Linux machine as a display, stop sharing and choose **Extra monitor**. Windows, files and clipboard contents stay on their original computer.
+
+To preselect the position at launch, run `./remote-screen-linux-x64 viewer -input right`. Other values are `left`, `above`, `below` and `shortcut`. You still need to click **Request sharing**. Headless input sharing is unavailable.
 
 ## Viewing controls
 

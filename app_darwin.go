@@ -106,3 +106,23 @@ func hostDisplayCount(handle C.uintptr_t) C.int {
 func hostPairingCode(handle C.uintptr_t) *C.char {
 	return C.CString(cgo.Handle(handle).Value().(*host).status().Code)
 }
+
+//export hostInputState
+func hostInputState(handle C.uintptr_t) C.int {
+	h := cgo.Handle(handle).Value().(*host)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sharing == nil {
+		return 0
+	}
+	if h.sharing.Pending {
+		return 1
+	}
+	if !h.sharing.Ready {
+		return 2
+	}
+	if h.sharing.Remote {
+		return 4
+	}
+	return 3
+}

@@ -5,7 +5,7 @@ $("#guide").onclick = () => guide.showModal();
 $("#close").onclick = () => guide.close();
 
 const setup = {
-  darwin: "On the Mac, allow Screen & System Audio Recording for the host app or terminal in Privacy & Security. Restart it if prompted. Each viewer creates a temporary display.",
+  darwin: "For extra displays, allow Screen & System Audio Recording on the Mac. For sharing the Mac’s mouse and keyboard with Linux, allow Accessibility. Check the host app or terminal in Privacy & Security and restart it if prompted.",
   windows: "Install the full 64-bit GStreamer runtime and Virtual Display Driver (MttVDD). In Virtual Driver Control, add one screen per viewer. In Windows Display settings, extend each screen and select its resolution. Keep the primary display physical.",
   linux: "Use a GNOME Wayland session with PipeWire and GStreamer, including H.264 plugins. Each viewer creates a temporary display."
 };
@@ -50,12 +50,42 @@ function dashboard(info) {
     } catch { window.prompt("Copy viewer address", link()); }
   };
   $("#rotate").onclick = () => control("rotate");
+  function renderInput(s) {
+    const approve = $("#approveInput"), stop = $("#stopInput");
+    const status = $("#inputStatus"), details = $("#inputInfo"), check = $("#inputCheck");
+    approve.hidden = !s.Pending;
+    stop.hidden = !s.ID;
+    check.hidden = !s.Pending;
+    check.value = s.Pending ? s.Check : "";
+    stop.textContent = s.Pending ? "Decline" : "Stop sharing";
+    stop.onclick = () => control("stopInput", s.ID);
+    approve.onclick = () => control("approveInput", s.ID);
+    if (!s.ID) {
+      status.textContent = s.Error ? "Sharing stopped" : "Use your Mac’s controls in Linux apps";
+      details.textContent = s.Error || "Choose Share mouse and keyboard in the Linux desktop viewer. Approve the request here.";
+      return;
+    }
+    const position = {right:"Right",left:"Left",above:"Above",below:"Below",shortcut:"Shortcut only"}[s.Side];
+    if (s.Pending) {
+      status.textContent = "Share with " + s.IP + "? · " + position;
+      details.textContent = "Check this number on Linux. When you switch, your clicks and keystrokes will go to that computer.";
+    } else {
+      status.textContent = (s.Ready ? (s.Remote ? "Controlling Linux" : "Controlling the Mac") : "Waiting for permissions") +
+        " · " + s.IP + " · " + position;
+      details.textContent = s.Ready ?
+        "Press Ctrl + Option + Space on the Mac to switch." + (s.Relative ? " Use this shortcut to return from Linux." : "") :
+        "Allow remote interaction on Linux and Accessibility on the Mac if prompted.";
+    }
+  }
   let previous, revision = 0;
   function render(data) {
     $("#online").textContent = "Host online";
     $("#online").classList.remove("off");
     code = data.Code;
     $("#code").value = data.Code.slice(0, 4) + " " + data.Code.slice(4);
+    $("#inputSharing").hidden = !data.InputSharing;
+    $("#rotate").title = data.Input?.ID ? "Generate a new code and stop input sharing" : "Generate a new code";
+    if (data.InputSharing) renderInput(data.Input);
     const current = JSON.stringify(data.Displays);
     if (previous === current) return;
     previous = current;
@@ -73,6 +103,7 @@ function dashboard(info) {
     }
   }
   function offline() {
+    $("#inputSharing").hidden = true;
     $("#online").textContent = "Host offline";
     $("#online").classList.add("off");
     $("#code").value = "—";
@@ -97,7 +128,7 @@ function dashboard(info) {
         $("#rotationError").hidden = response.status !== 500;
         if (response.status === 500) return;
       }
-      if (!response.ok) throw new Error();
+      if (!response.ok && response.status !== 409) throw new Error();
       await refresh();
     } catch { offline(); }
   }
@@ -111,6 +142,7 @@ function dashboard(info) {
 
 function viewer(info) {
   $("#viewer").hidden = false;
+  if (info.InputSharing && desktopPlatform(navigator) === "linux") $("#linuxInput").hidden = false;
   const pin = $("#pin"), size = $("#size"), connect = $("#connect");
   const live = $("#live"), video = $("video"), pointer = $("#pointer");
   let socket, peer, hideTimer, wake, connectionTimer, statsTimer;

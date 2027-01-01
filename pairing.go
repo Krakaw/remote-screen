@@ -95,6 +95,9 @@ func (h *host) rotate() error {
 		}
 	}
 	h.code = code
+	if h.sharing != nil {
+		h.sharing.stop()
+	}
 	h.failures = 0
 	return nil
 }

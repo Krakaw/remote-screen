@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"remote-screen/internal/input"
 	"remote-screen/internal/protocol"
 )
 
@@ -38,34 +39,44 @@ type session struct {
 }
 type captureFunc func(context.Context, int, mode, *streamOutput) error
 type host struct {
-	downloads catalog
-	cfg       settings
-	capture   captureFunc
-	mu        sync.Mutex
-	wg        sync.WaitGroup
-	closed    bool
-	code      string
-	codePath  string
-	failures  int
-	reset     time.Time
-	next      int
-	sessions  map[int]*session
+	downloads    catalog
+	cfg          settings
+	capture      captureFunc
+	mu           sync.Mutex
+	wg           sync.WaitGroup
+	closed       bool
+	code         string
+	codePath     string
+	failures     int
+	reset        time.Time
+	next         int
+	sessions     map[int]*session
+	sharing      *inputSession
+	inputError   string
+	captureInput input.Source
 }
 
 func newHost(cfg settings, source captureFunc) *host {
-	return &host{downloads: localDownloads(), cfg: cfg, capture: source, code: freshCode(), sessions: make(map[int]*session)}
+	return &host{captureInput: input.Capture, downloads: localDownloads(), cfg: cfg, capture: source, code: freshCode(), sessions: make(map[int]*session)}
 }
 
 type status struct {
 	settings
 	Code     string
 	Displays []display
+	Input    input.Status
 }
 
 func (h *host) status() status {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	data := status{h.cfg, h.code, []display{}}
+	data := status{settings: h.cfg, Code: h.code, Displays: []display{}, Input: input.Status{Error: h.inputError}}
+	if h.sharing != nil {
+		data.Input = h.sharing.Status
+		if !data.Input.Pending {
+			data.Input.Check = ""
+		}
+	}
 	for slot := 1; slot <= maxDisplays; slot++ {
 		for _, s := range h.sessions {
 			if s.Slot == slot {
@@ -76,23 +87,31 @@ func (h *host) status() status {
 	return data
 }
 
-func (h *host) join(req request, ip string,
-	stop context.CancelFunc) (*session, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+// Display and input requests share the same attempt budget. Caller holds h.mu.
+func (h *host) checkCode(code string) error {
 	if h.closed {
-		return nil, errors.New("Host is shutting down.")
+		return errors.New("Host is shutting down.")
 	}
 	if time.Now().After(h.reset) {
 		h.failures = 0
 		h.reset = time.Now().Add(time.Minute)
 	}
 	if h.failures >= 10 {
-		return nil, errors.New("Too many attempts. Try again in a minute or refresh the host code.")
+		return errors.New("Too many attempts. Try again in a minute or refresh the host code.")
 	}
-	if subtle.ConstantTimeCompare([]byte(req.Code), []byte(h.code)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(code), []byte(h.code)) != 1 {
 		h.failures++
-		return nil, errInvalidCode
+		return errInvalidCode
+	}
+	return nil
+}
+
+func (h *host) join(req request, ip string,
+	stop context.CancelFunc) (*session, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.checkCode(req.Code); err != nil {
+		return nil, err
 	}
 	valid := false
 	for _, m := range modes {
@@ -123,6 +142,9 @@ func (h *host) join(req request, ip string,
 func (h *host) shutdown() {
 	h.mu.Lock()
 	h.closed = true
+	if h.sharing != nil {
+		h.sharing.stop()
+	}
 	for _, s := range h.sessions {
 		s.stop()
 	}

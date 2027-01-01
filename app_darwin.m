@@ -38,6 +38,8 @@ void stopApp(void) {
 @property(weak) id<NSWindowDelegate> desktopDelegate;
 @property(strong) NSURL *dashboard;
 @property(strong) NSStatusItem *item;
+@property(strong) NSTimer *inputTimer;
+@property NSInteger inputState;
 @property(strong) NSWindow *window;
 @end
 
@@ -71,6 +73,9 @@ void stopApp(void) {
     [menu addItem:NSMenuItem.separatorItem];
     [menu addItemWithTitle:@"Quit Remote Screen" action:@selector(terminate:) keyEquivalent:@"q"];
     self.item.menu = menu;
+    self.item.button.imagePosition = NSImageLeft;
+    self.inputTimer = [NSTimer scheduledTimerWithTimeInterval:0.2 target:self
+        selector:@selector(updateInput:) userInfo:nil repeats:YES];
 
     // Keyboard commands in the dashboard of a menu bar-only app.
     NSMenu *main = [NSMenu new];
@@ -80,6 +85,21 @@ void stopApp(void) {
     [commands addItemWithTitle:@"Quit Remote Screen" action:@selector(terminate:) keyEquivalent:@"q"];
     [main addItemWithTitle:@"Remote Screen" action:nil keyEquivalent:@""].submenu = commands;
     NSApp.mainMenu = main;
+}
+
+- (void)updateInput:(NSTimer *)timer {
+    int state = hostInputState(self.host);
+    if (state == self.inputState) return;
+    self.inputState = state;
+    NSArray *titles = @[@"", @" Review", @" …", @" Mac", @" Linux"];
+    self.item.button.title = titles[state];
+    self.item.button.toolTip = state == 1 ? @"Review the input request in the dashboard" :
+        state > 2 ? @"Ctrl + Option + Space to switch computers" : @"Remote Screen";
+}
+
+- (void)removeMenu {
+    [self.inputTimer invalidate];
+    [NSStatusBar.systemStatusBar removeStatusItem:self.item];
 }
 
 - (void)openDesktop:(id)sender {
@@ -169,7 +189,7 @@ void runApp(uintptr_t handle, const char *dashboard, int show) {
         delegate.showInitially = show;
         NSApp.delegate = delegate;
         [NSApp run];
-        [NSStatusBar.systemStatusBar removeStatusItem:delegate.item];
+        [delegate removeMenu];
         NSApp.delegate = nil;
     }
 }
@@ -198,7 +218,7 @@ void showHostDashboard(void) {
 
 void detachHostMenu(void) {
     @autoreleasepool {
-        [NSStatusBar.systemStatusBar removeStatusItem:hostMenu.item];
+        [hostMenu removeMenu];
         [hostMenu.window close];
         hostMenu.desktop.delegate = hostMenu.desktopDelegate;
         [hostMenu openDesktop:nil];
