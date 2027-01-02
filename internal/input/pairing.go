@@ -64,6 +64,8 @@ type HostPair struct {
 	PublicKey []byte
 	IP, Side  string
 	Name      string `json:",omitempty"`
+	Screen    Screen // as last reported
+	Place     *Place `json:",omitempty"`
 }
 
 func hostPairPath() (string, error) {
@@ -97,6 +99,12 @@ func LoadHostPairs() ([]HostPair, error) {
 			return nil, invalid
 		}
 		p.Name = identity.Valid(p.Name)
+		if !p.Screen.Valid() {
+			p.Screen = Screen{}
+		}
+		if p.Place != nil && !p.Place.Valid() {
+			p.Place = nil
+		}
 	}
 	return pairs, nil
 }

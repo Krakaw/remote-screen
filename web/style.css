@@ -47,6 +47,15 @@ h2{display:flex;align-items:center;gap:12px;font-size:21px;letter-spacing:-.65px
 #inputs output{display:block;margin-top:8px}
 #inputs .approve{color:white;background:var(--accent);border-color:var(--accent)}
 #inputs .approve:hover{background:#ac3818}
+#layout h3{margin-top:22px}
+#desk{position:relative;max-width:100%;margin:14px auto 0;border-radius:15px;background:#f1ede5}
+.screen{position:absolute;display:grid;place-items:center;padding:4px;border:1px solid #fff;border-radius:6px;background:#dcd8d0;color:#54544f;font-size:13px;font-weight:600;overflow:hidden;user-select:none}
+.screen span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.screen.pc{background:#347454;color:white}
+.screen.offline{background:#8b9d93}
+.screen.movable{cursor:grab;touch-action:none}
+.screen.held{cursor:grabbing;opacity:.85;z-index:1}
+.screen i{position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,#ffffffa6 50%)}
 #pcInput{font-size:14px;margin-top:18px}
 strong{font-weight:600;font-size:15px}
 .row p,details,#platform{font-size:14px}

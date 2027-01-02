@@ -60,11 +60,12 @@ Use an updated **Mac host** and **Windows or Linux desktop viewer**. Each comput
 1. On the Mac, choose **Host**. On the PC, choose **Viewer → Share mouse and keyboard**. Select the PC screen’s position relative to the Mac, or choose **Shortcut only**.
 2. Select the Mac, enter its eight-digit pairing code and click **Pair and share**. Verify the Mac’s certificate fingerprint if prompted. Compare the six-digit number on both computers before clicking **Numbers match · Pair** on the Mac.
 3. On Wayland, allow remote interaction with both keyboard and pointer. On the Mac, allow **Accessibility** or **Device Control and Data Access** under **System Settings → Privacy & Security** if prompted. Input starts on the Mac.
-4. Push through the chosen edge or press **Ctrl + Option + Space** to switch computers. The shortcut works in both directions, including on Wayland desktops that only support relative motion.
+4. On the Mac, click **Arrange screens** and drag the PC to where it sits beside your displays. The pointer crosses only where the screens touch.
+5. Push through that edge or press **Ctrl + Option + Space** to switch computers. The shortcut works in both directions, including on Wayland desktops that only support relative motion.
 
 **Pair once.** Reopening the apps or restoring the network reconnects the same computers without another code or number comparison. Choose **Pause sharing** on the PC to change settings or use **Extra monitor**. Choose **Unpair** on the PC or **Unpair PC** on the Mac to revoke access, even when the other computer is offline.
 
-**Use several PCs.** Pair each Windows or Linux computer the same way. On the Mac, choose **Pair another** to see the pairing code again. Connected PCs each need their own position: right, left, above, below or **Shortcut only**. Only one receives input at a time, so return to the Mac before crossing to another. From the Mac, **Ctrl + Option + Space** opens the **Shortcut only** PC if one is connected, or the last PC you used.
+**Use several PCs.** Pair each Windows or Linux computer the same way. On the Mac, choose **Pair another** to see the pairing code again. Use **Arrange screens** to place them around your displays or beside each other. Only one receives input at a time. You can push straight from one PC to the next where they touch. Only one connected PC can use **Shortcut only**. From the Mac, **Ctrl + Option + Space** opens the **Shortcut only** PC if one is connected, or the last PC you used.
 
 Input sharing works alongside four extra displays. Each connection uses an encrypted WebSocket and sends no video, clipboard or files. It requires neither a virtual display nor Screen Recording access. See the [setup and controls](VIEWER.md#share-mouse-and-keyboard) for dependencies and key mapping.
 

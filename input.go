@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"image"
+	"log"
 	"net"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -21,6 +24,9 @@ type inputSession struct {
 	key      []byte
 	peer     *inputPeer // nil unless paired
 	revoked  bool       // guarded by h.mu
+	screen   input.Screen
+	// Read by the event tap, which must never wait for h.mu.
+	place atomic.Pointer[image.Rectangle]
 }
 
 // inputPeer is a saved PC, connected or not. Guarded by h.mu.
@@ -40,6 +46,80 @@ func (h *host) loadInputPeers() error {
 	return err
 }
 
+func (p *inputPeer) seat() input.Seat {
+	return input.Seat{Side: p.Side, Screen: p.Screen, Place: p.Place}
+}
+
+// arrangeInputs reports the place of each PC by ID and moves the live ones
+// there. Connected PCs take precedence, so one that is switched off never
+// stands between another PC and the Mac. Caller holds h.mu.
+func (h *host) arrangeInputs() (displays []image.Rectangle, places map[int]image.Rectangle) {
+	displays, places = h.screens(), map[int]image.Rectangle{}
+	var live []*inputSession
+	var seats []input.Seat
+	for _, s := range h.sharing {
+		if s.Pending {
+			continue
+		}
+		live = append(live, s)
+		if s.peer != nil {
+			seats = append(seats, s.peer.seat())
+		} else {
+			seats = append(seats, input.Seat{Side: s.Side, Screen: s.screen})
+		}
+	}
+	taken := input.Arrange(displays, nil, seats)
+	for i, s := range live {
+		s.place.Store(&taken[i])
+		places[s.ID] = taken[i]
+	}
+	var offline []*inputPeer
+	seats = nil
+	for _, p := range h.inputPeers {
+		if _, ok := places[p.id]; !ok {
+			offline = append(offline, p)
+			seats = append(seats, p.seat())
+		}
+	}
+	for i, b := range input.Arrange(displays, taken, seats) {
+		places[offline[i].id] = b
+	}
+	return displays, places
+}
+
+// placeInput moves one paired PC. Everything else stays where the user last
+// saw it, including PCs that had only a default place. Caller holds h.mu.
+func (h *host) placeInput(id int, place input.Place) (found bool, err error) {
+	i := slices.IndexFunc(h.inputPeers, func(p *inputPeer) bool { return p.id == id })
+	if i < 0 || !place.Valid() || h.inputPeers[i].Side == input.Shortcut {
+		return false, nil
+	}
+	solid, places := h.arrangeInputs()
+	solid = slices.Clone(solid)
+	before := make([]*input.Place, len(h.inputPeers))
+	for n, p := range h.inputPeers {
+		before[n] = p.Place
+		b := places[p.id]
+		if n == i || b.Empty() {
+			continue
+		}
+		solid = append(solid, b)
+		if p.Place == nil {
+			p.Place = &input.Place{X: b.Min.X, Y: b.Min.Y, Width: b.Dx()}
+		}
+	}
+	dropped := h.inputPeers[i].seat().Drop(place, solid)
+	h.inputPeers[i].Place = &dropped
+	if err := saveInputPeers(h.inputPeers); err != nil {
+		for n, p := range h.inputPeers {
+			p.Place = before[n]
+		}
+		return true, err
+	}
+	h.arrangeInputs()
+	return true, nil
+}
+
 func saveInputPeers(peers []*inputPeer) error {
 	pairs := make([]input.HostPair, len(peers))
 	for i, p := range peers {
@@ -50,7 +130,8 @@ func saveInputPeers(peers []*inputPeer) error {
 
 // Caller holds h.mu. Saved PCs keep their place, so a new request appears
 // last and never moves another PC's controls.
-func (h *host) inputStatus() []input.Status {
+func (h *host) inputStatus() ([]image.Rectangle, []input.Status) {
+	displays, places := h.arrangeInputs()
 	list := []input.Status{}
 	for _, p := range h.inputPeers {
 		s := input.Status{ID: p.id, Name: p.Name, IP: p.IP, Side: p.Side, Paired: true, Offline: true}
@@ -59,7 +140,7 @@ func (h *host) inputStatus() []input.Status {
 				s = live.Status
 			}
 		}
-		s.Error = p.err
+		s.Error, s.Arranged, s.Place = p.err, p.Place != nil, places[p.id]
 		list = append(list, s)
 	}
 	for _, live := range h.sharing {
@@ -68,10 +149,11 @@ func (h *host) inputStatus() []input.Status {
 			if !s.Pending {
 				s.Check = ""
 			}
+			s.Place = places[s.ID]
 			list = append(list, s)
 		}
 	}
-	return list
+	return displays, list
 }
 
 // Caller holds h.mu.
@@ -185,7 +267,7 @@ func (h *host) requestInput(req input.Request, ip string, stop context.CancelFun
 		switch {
 		case resume && s.peer == peer:
 			return nil, errors.New("This PC’s previous connection is still closing.")
-		case s.Side == req.Side:
+		case s.Side == input.Shortcut && req.Side == input.Shortcut:
 			return nil, errors.New("Another PC is already using this position. Choose a different one.")
 		case s.Pending && !resume:
 			return nil, errors.New("Another PC is already waiting for approval on the Mac.")
@@ -199,6 +281,9 @@ func (h *host) requestInput(req input.Request, ip string, stop context.CancelFun
 	if resume {
 		if name != "" {
 			peer.Name = name
+		}
+		if peer.Side != req.Side {
+			peer.Place = nil
 		}
 		peer.IP, peer.Side, peer.err = ip, req.Side, ""
 		s.ID, s.Name = peer.id, peer.Name
@@ -250,6 +335,7 @@ func (h *host) shareInput(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			h.mu.Lock()
 			h.sharing = slices.DeleteFunc(h.sharing, func(other *inputSession) bool { return other == s })
+			h.arrangeInputs()
 			h.mu.Unlock()
 			h.wg.Done()
 		}()
@@ -321,6 +407,16 @@ func (h *host) runInput(ctx context.Context, cancel context.CancelFunc, c *webso
 			return input.ErrProtocol
 		}
 	}
+	h.mu.Lock()
+	s.screen = screen
+	if s.peer != nil {
+		s.peer.Screen = screen
+		if err := saveInputPeers(h.inputPeers); err != nil {
+			log.Printf("Cannot save the PC's screen size: %v", err)
+		}
+	}
+	h.arrangeInputs()
+	h.mu.Unlock()
 
 	// The tap must never wait for the network. If we cannot preserve the
 	// event sequence, return control locally and end the whole session.
@@ -329,7 +425,7 @@ func (h *host) runInput(ctx context.Context, cancel context.CancelFunc, c *webso
 	var sourceErr error
 	go func() {
 		defer close(done)
-		sourceErr = h.captureInput(ctx, s.Side, screen, func(e input.Event) bool {
+		sourceErr = h.captureInput(ctx, func() image.Rectangle { return *s.place.Load() }, screen, func(e input.Event) bool {
 			if ctx.Err() != nil {
 				return false
 			}

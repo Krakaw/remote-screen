@@ -40,19 +40,13 @@ func (p *painter) inputFocus(x, y, w int, state input.Status, elsewhere string) 
 		label, fg, bg = "Controlling the PC", 0x1d654b, 0xe5f4ec
 	}
 	p.box(x, y, w, 62, 10, bg)
-	side := sideName(state.Side)
-	sideWidth := p.measure(14, side)
-	p.text(x+17, y+38, -19, fg, p.clip(label, -19, w-44-sideWidth))
-	p.text(x+w-17-sideWidth, y+37, 14, fg, side)
-	help := map[string]string{
-		input.Right:    "Push through the Mac’s right edge to enter the PC.",
-		input.Left:     "Push through the Mac’s left edge to enter the PC.",
-		input.Above:    "Push through the Mac’s top edge to enter the PC.",
-		input.Below:    "Push through the Mac’s bottom edge to enter the PC.",
-		input.Shortcut: "Edge switching is off for this connection.",
-	}[state.Side]
-	if state.Remote && state.Side != input.Shortcut {
-		help = "Push back through the same edge to return."
+	p.text(x+17, y+38, -19, fg, p.clip(label, -19, w-34))
+	// The Mac can rearrange the screens at any time without telling the PC.
+	help := "Push through the edge where the screens touch."
+	if state.Side == input.Shortcut {
+		help = "Edge switching is off for this connection."
+	} else if state.Remote {
+		help = "Push back toward the Mac’s screen to return."
 		if state.Relative {
 			help = "Use the shortcut to return on this desktop."
 		}
@@ -134,7 +128,11 @@ func (p *painter) hostInput(x, y, w int, s input.Status) {
 		title = "Paired with " + name
 	}
 	p.text(x, y+11, -23, ink, p.clip(title, -23, w))
-	p.text(x, y+49, 15, muted, p.clip(s.IP+" · "+sideName(s.Side), 15, w-130))
+	position := sideName(s.Side)
+	if s.Arranged {
+		position = "Arranged"
+	}
+	p.text(x, y+49, 15, muted, p.clip(s.IP+" · "+position, 15, w-130))
 	if !s.Pending {
 		next := "Next PC  ›"
 		if s.ID == p.info.Inputs[len(p.info.Inputs)-1].ID {
@@ -185,6 +183,10 @@ func (p *painter) hostInput(x, y, w int, s input.Status) {
 		// Keep clear of the approve button. A request can replace this screen mid-click.
 		p.button("stopInput", x, y+226, 106, 43, label, white, orange)
 	}
-	p.button("dashboard", x, y+280, 202, 43, "Open dashboard", ink, paper)
+	dashboard := "Open dashboard"
+	if s.Paired && s.Side != input.Shortcut {
+		dashboard = "Arrange screens"
+	}
+	p.button("dashboard", x, y+280, 202, 43, dashboard, ink, paper)
 	p.button("stopHost", x+214, y+280, w-214, 43, "Stop hosting", ink, paper)
 }

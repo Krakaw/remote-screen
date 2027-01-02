@@ -365,6 +365,7 @@ func (h *host) dashboard(addr string) http.Handler {
 		var action struct {
 			Action string
 			ID     int
+			Place  input.Place
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&action) != nil {
 			http.Error(w, "Bad request", 400)
@@ -381,6 +382,17 @@ func (h *host) dashboard(addr string) http.Handler {
 			}
 		case "approveInput", "stopInput":
 			if !h.controlInput(action.ID, action.Action == "approveInput") {
+				http.Error(w, "Request expired", http.StatusConflict)
+				return
+			}
+		case "placeInput":
+			found, err := h.placeInput(action.ID, action.Place)
+			if err != nil {
+				log.Printf("Cannot save the screen arrangement: %v", err)
+				http.Error(w, "Could not save the screen arrangement.", http.StatusInternalServerError)
+				return
+			}
+			if !found {
 				http.Error(w, "Request expired", http.StatusConflict)
 				return
 			}

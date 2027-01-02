@@ -69,7 +69,7 @@ function dashboard(info) {
       return;
     }
     const peer = s.Name ? s.Name + " · " + s.IP : s.IP;
-    const position = {right:"Right",left:"Left",above:"Above",below:"Below",shortcut:"Shortcut only"}[s.Side];
+    const position = s.Arranged ? "Arranged" : {right:"Right",left:"Left",above:"Above",below:"Below",shortcut:"Shortcut only"}[s.Side];
     if (s.Pending) {
       status.textContent = "Share with " + peer + "? · " + position;
       details.textContent = s.Remember ?
@@ -84,6 +84,103 @@ function dashboard(info) {
       details.textContent = s.Error || (s.Ready ?
         "Press Ctrl + Option + Space on the Mac to switch." + (s.Relative ? " Use this shortcut to return from the PC." : "") :
         "Allow remote interaction on the PC and Accessibility on the Mac if prompted.");
+    }
+  }
+  // Boxes use the Mac's desktop coordinates. The host decides where a dropped
+  // PC settles, so the page never has to agree with it on the geometry.
+  const desk = $("#desk"), tiles = new Map();
+  let area, held = 0;
+  function draw({node, box}) {
+    node.style.left = (box.X - area.X) / area.Width * 100 + "%";
+    node.style.top = (box.Y - area.Y) / area.Height * 100 + "%";
+    node.style.width = box.Width / area.Width * 100 + "%";
+    node.style.height = box.Height / area.Height * 100 + "%";
+  }
+  function move(tile, box) {
+    tile.box = box;
+    draw(tile);
+  }
+  async function drop(tile, id) {
+    const {X, Y, Width} = tile.box;
+    await control("placeInput", id, {X: Math.round(X), Y: Math.round(Y), Width: Math.round(Width)});
+  }
+  function movable(tile, id) {
+    const node = tile.node, corner = document.createElement("i");
+    node.append(corner);
+    node.classList.add("movable");
+    node.tabIndex = 0;
+    node.setAttribute("role", "button");
+    node.onpointerdown = e => {
+      if (e.button || node.onpointermove) return;
+      const from = tile.box, resize = e.target === corner;
+      const scale = area.Width / desk.clientWidth;
+      held++;
+      node.setPointerCapture(e.pointerId);
+      node.classList.add("held");
+      let moved = false;
+      node.onpointermove = now => {
+        const x = (now.clientX - e.clientX) * scale, y = (now.clientY - e.clientY) * scale;
+        moved ||= !!(x || y);
+        const Width = Math.max(from.Width / 8, 64, from.Width + x);
+        move(tile, resize ? {...from, Width, Height: from.Height * Width / from.Width} :
+          {...from, X: from.X + x, Y: from.Y + y});
+      };
+      node.onpointerup = node.onpointercancel = async end => {
+        node.onpointermove = node.onpointerup = node.onpointercancel = null;
+        node.classList.remove("held");
+        if (end.type === "pointercancel") move(tile, from);
+        else if (moved) await drop(tile, id);
+        held--;
+        await refresh();
+      };
+    };
+    node.onkeydown = async e => {
+      const by = e.shiftKey ? 100 : 10;
+      const step = {ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by]}[e.key];
+      if (!step || node.onpointermove) return;
+      e.preventDefault();
+      held++;
+      move(tile, {...tile.box, X: tile.box.X + step[0], Y: tile.box.Y + step[1]});
+      await drop(tile, id);
+      held--;
+      await refresh();
+    };
+  }
+  function renderDesk(data) {
+    const pcs = data.Inputs.filter(s => s.Place && s.Place.Max.X > s.Place.Min.X);
+    $("#layout").hidden = !pcs.length;
+    if (held || !pcs.length) return;
+    const box = ({Min, Max}) => ({X: Min.X, Y: Min.Y, Width: Max.X - Min.X, Height: Max.Y - Min.Y});
+    const screens = new Map(data.Screens.map((b, i) => ["mac" + i, {name: "Mac", box: box(b)}]));
+    // An unpaired PC has nowhere to save a place, so it gets a fixed tile.
+    for (const s of pcs) screens.set((s.Paired ? "pc" : "guest") + s.ID, {name: s.Name || s.IP, box: box(s.Place), pc: s});
+    // Leave room to drop a PC on any side.
+    const all = [...screens.values()].map(s => s.box);
+    const room = Math.max(...pcs.map(s => Math.max(box(s.Place).Width, box(s.Place).Height))) / 2;
+    const X = Math.min(...all.map(b => b.X)) - room, Y = Math.min(...all.map(b => b.Y)) - room;
+    area = {X, Y, Width: Math.max(...all.map(b => b.X + b.Width)) + room - X, Height: Math.max(...all.map(b => b.Y + b.Height)) + room - Y};
+    desk.style.aspectRatio = area.Width / area.Height;
+    desk.style.width = 380 * area.Width / area.Height + "px";
+    for (const [key, tile] of tiles) {
+      if (screens.has(key)) continue;
+      tile.node.remove();
+      tiles.delete(key);
+    }
+    for (const [key, {name, box, pc}] of screens) {
+      let tile = tiles.get(key);
+      if (!tile) {
+        tile = {node: document.createElement("div"), label: document.createElement("span")};
+        tile.node.className = pc ? "screen pc" : "screen";
+        tile.node.append(tile.label);
+        if (pc?.Paired) movable(tile, pc.ID);
+        tiles.set(key, tile);
+        desk.append(tile.node);
+      }
+      tile.label.textContent = name;
+      tile.node.title = pc ? name + (pc.Offline ? " (offline)" : "") : name;
+      if (pc?.Paired) tile.node.setAttribute("aria-label", "Move " + name + ". Drag it or use the arrow keys.");
+      tile.node.classList.toggle("offline", !!pc?.Offline);
+      move(tile, box);
     }
   }
   let previous, previousInputs, revision = 0;
@@ -103,6 +200,7 @@ function dashboard(info) {
       for (const s of data.Inputs) renderInput(s, active);
       if (!data.Inputs.length || data.InputError) renderInput({Error: data.InputError});
     }
+    renderDesk(data);
     const current = JSON.stringify(data.Displays);
     if (previous === current) return;
     previous = current;
@@ -136,20 +234,26 @@ function dashboard(info) {
       if (revision === ticket) render(data);
     } catch { if (revision === ticket) offline(); }
   }
-  async function control(Action, ID) {
+  async function control(Action, ID, Place) {
     try {
       const response = await fetch("/control", {
-        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({Action, ID})
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({Action, ID, Place})
       });
       if (Action === "rotate") {
         $("#rotationError").hidden = response.status !== 500;
         if (response.status === 500) return;
+      }
+      if (Place) {
+        notice(response.status === 500 ? "Couldn’t save the arrangement. Check file permissions and try again." : "");
+        return;
       }
       if (!response.ok && response.status !== 409) throw new Error();
       await refresh();
     } catch { offline(); }
   }
   render(info);
+  // The app's Arrange screens button opens this page.
+  if (!$("#layout").hidden) $("#inputSharing").scrollIntoView();
   async function poll() {
     await refresh();
     setTimeout(poll, 1400);

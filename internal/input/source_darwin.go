@@ -18,7 +18,8 @@ import (
 	"time"
 )
 
-func macScreens() []image.Rectangle {
+// Screens lists the Mac's active displays in global desktop coordinates.
+func Screens() []image.Rectangle {
 	var ids [64]C.CGDirectDisplayID
 	var n C.uint32_t
 	if C.CGGetActiveDisplayList(C.uint32_t(len(ids)), &ids[0], &n) != 0 {
@@ -51,7 +52,7 @@ var macFocus focus
 
 // Capture owns its own run loop. The main thread can be running AppKit, the
 // shared role picker, or a command-line host with no AppKit loop at all.
-func Capture(ctx context.Context, side string, screen Screen, send func(Event) bool) error {
+func Capture(ctx context.Context, place func() image.Rectangle, screen Screen, send func(Event) bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if ctx.Err() != nil {
@@ -63,7 +64,7 @@ func Capture(ctx context.Context, side string, screen Screen, send func(Event) b
 	if C.rsSessionAvailable() == 0 {
 		return errors.New("Unlock the Mac and leave any secure text field before sharing.")
 	}
-	r := &router{focus: &macFocus, side: side, screen: screen, displays: macScreens(), send: send}
+	r := &router{focus: &macFocus, place: place, screen: screen, displays: Screens(), send: send}
 	if len(r.displays) == 0 {
 		return errors.New("No active Mac display.")
 	}
@@ -92,7 +93,7 @@ func Capture(ctx context.Context, side string, screen Screen, send func(Event) b
 			if now-last >= 1000 || now < last || C.rsSessionAvailable() == 0 {
 				return errors.New("Mac suspended, locked or using secure input.")
 			}
-			if !slices.Equal(r.displays, macScreens()) {
+			if !slices.Equal(r.displays, Screens()) {
 				return errors.New("Mac display layout changed.")
 			}
 			last = now

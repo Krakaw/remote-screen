@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -29,11 +30,12 @@ import (
 func pairedHost(t *testing.T) (*host, viewer.Endpoint, func()) {
 	t.Helper()
 	h := newHost(settings{Platform: "darwin", InputSharing: true, InputPairing: true}, nil)
-	h.captureInput = func(ctx context.Context, _ string, _ input.Screen, emit func(input.Event) bool) error {
+	h.captureInput = func(ctx context.Context, _ func() image.Rectangle, _ input.Screen, emit func(input.Event) bool) error {
 		emit(input.Event{Type: input.Ready})
 		<-ctx.Done()
 		return nil
 	}
+	h.screens = testScreens
 	if err := h.loadInputPeers(); err != nil {
 		t.Fatal(err)
 	}
@@ -454,9 +456,6 @@ func TestSeveralPairedPCs(t *testing.T) {
 			t.Fatal("wanted", want, "got", msg)
 		}
 	}
-	if _, msg := request(e, input.Pair, input.Right, h.code); msg.Type != input.Failure || !strings.Contains(msg.Text, "position") {
-		t.Fatal("two PCs share an edge", msg)
-	}
 	c, msg := request(e, input.Pair, input.Left, h.code)
 	if msg.Type != input.Verify {
 		t.Fatal("paired Mac refused another PC", msg)
@@ -502,6 +501,94 @@ func TestSeveralPairedPCs(t *testing.T) {
 	case err := <-done:
 		t.Fatal("first viewer stopped retrying", err)
 	default:
+	}
+}
+
+func TestArrangeScreens(t *testing.T) {
+	isolateConfig(t)
+	h, e, _ := pairedHost(t)
+	places := make(chan func() image.Rectangle, 4)
+	h.captureInput = func(ctx context.Context, place func() image.Rectangle, _ input.Screen, emit func(input.Event) bool) error {
+		places <- place
+		emit(input.Event{Type: input.Ready})
+		<-ctx.Done()
+		return nil
+	}
+	cancel, done, _ := enroll(t, h, e)
+	place := nextInput(t, places)
+	if got := place(); got != image.Rect(1440, 0, 2880, 900) {
+		t.Fatal("wrong default place", got)
+	}
+	drop := func(id int, p input.Place) int {
+		body, _ := json.Marshal(map[string]any{"ID": id, "Action": "placeInput", "Place": p})
+		req := httptest.NewRequest("POST", localDashboard+"/control", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", localDashboard)
+		rec := httptest.NewRecorder()
+		h.dashboard("127.0.0.1:40000").ServeHTTP(rec, req)
+		return rec.Code
+	}
+	id := inputState(h).ID
+	if drop(id+1, input.Place{Width: 720}) != 409 || drop(id, input.Place{Width: 1}) != 409 || drop(id, input.Place{X: 1 << 40, Width: 720}) != 409 {
+		t.Fatal("accepted an invalid place")
+	}
+	if drop(id, input.Place{X: -700, Y: 300, Width: 720}) != 204 {
+		t.Fatal("cannot move the PC")
+	}
+	want := image.Rect(-720, 300, 0, 750)
+	if s := inputState(h); place() != want || s.Place != want || !s.Arranged || !s.Ready {
+		t.Fatal("the running session did not move", place(), s)
+	}
+	cancel()
+	nextInput(t, done)
+	waitPeerOffline(t, h)
+	h2, e2, _ := pairedHost(t)
+	if s := inputState(h2); s.Place != want || !s.Arranged {
+		t.Fatal("restart lost the arrangement", s)
+	}
+
+	// Choosing another side on the PC starts over from there.
+	p, err := viewer.LoadInputPair()
+	if err != nil || p == nil {
+		t.Fatal("pair not saved", err)
+	}
+	p.Address, p.Side = e2.Host, input.Above
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	ready := make(chan input.Status, 8)
+	go p.ResumeInput(ctx, testDevice, func(s input.Status) { ready <- s })
+	for !nextInput(t, ready).Ready {
+	}
+	if s := inputState(h2); s.Arranged || s.Place != image.Rect(0, -900, 1440, 0) {
+		t.Fatal("kept a place from the previous side", s)
+	}
+	if pairs, err := input.LoadHostPairs(); err != nil || len(pairs) != 1 || pairs[0].Place != nil || pairs[0].Side != input.Above {
+		t.Fatal("saved the previous side", pairs, err)
+	}
+}
+
+func TestPositionsOfSeveralPCs(t *testing.T) {
+	h := newHost(settings{Platform: "darwin", InputSharing: true}, nil)
+	h.screens = testScreens
+	join := func(side string) error {
+		s, err := h.requestInput(input.Request{Side: side, Code: h.code}, "192.168.1.2", func() {})
+		if err == nil {
+			s.Pending = false
+			h.wg.Done()
+		}
+		return err
+	}
+	for _, side := range []string{input.Right, input.Right, input.Shortcut} {
+		if err := join(side); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := h.status().Inputs
+	if list[0].Place.Empty() || list[1].Place.Empty() || list[0].Place.Overlaps(list[1].Place) || !list[2].Place.Empty() {
+		t.Fatal("PCs cover each other", list)
+	}
+	if err := join(input.Shortcut); err == nil || !strings.Contains(err.Error(), "position") {
+		t.Fatal("two PCs share the shortcut", err)
 	}
 }
 

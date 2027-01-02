@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"image"
 	"log"
 	"net"
 	"net/http"
@@ -56,10 +57,11 @@ type host struct {
 	inputPeers   []*inputPeer
 	inputError   string // from a session with no saved pairing
 	captureInput input.Source
+	screens      func() []image.Rectangle
 }
 
 func newHost(cfg settings, source captureFunc) *host {
-	return &host{captureInput: input.Capture, downloads: localDownloads(), cfg: cfg, capture: source, code: freshCode(), sessions: make(map[int]*session)}
+	return &host{captureInput: input.Capture, screens: input.Screens, downloads: localDownloads(), cfg: cfg, capture: source, code: freshCode(), sessions: make(map[int]*session)}
 }
 
 type status struct {
@@ -68,6 +70,7 @@ type status struct {
 	Displays   []display
 	Inputs     []input.Status
 	InputError string
+	Screens    []image.Rectangle // the Mac's own, to arrange PCs around
 }
 
 func (h *host) status() status {
@@ -75,7 +78,8 @@ func (h *host) status() status {
 	defer h.mu.Unlock()
 	cfg := h.cfg
 	cfg.Name = identity.Name()
-	data := status{settings: cfg, Code: h.code, Displays: []display{}, Inputs: h.inputStatus(), InputError: h.inputError}
+	screens, inputs := h.inputStatus()
+	data := status{settings: cfg, Code: h.code, Displays: []display{}, Inputs: inputs, InputError: h.inputError, Screens: screens}
 	for slot := 1; slot <= maxDisplays; slot++ {
 		for _, s := range h.sessions {
 			if s.Slot == slot {

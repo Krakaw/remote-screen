@@ -5,6 +5,7 @@ package input
 import (
 	"context"
 	"errors"
+	"image"
 	"runtime"
 	"time"
 
@@ -84,6 +85,8 @@ type Status struct {
 	Name, IP, Side, Check, Error     string
 	Pending, Ready, Remote, Relative bool
 	Remember, Paired, Offline        bool
+	Arranged                         bool            // placed by hand, so Side no longer applies
+	Place                            image.Rectangle // on the Mac's desktop, known only to the host
 }
 
 func Write(c *websocket.Conn, e Event) error {
@@ -230,5 +233,6 @@ func (r *Receiver) Apply(e Event) error {
 }
 
 // Source runs on the host until cancellation, emitting Ready only after the
-// platform can both intercept and suppress local input.
-type Source func(context.Context, string, Screen, func(Event) bool) error
+// platform can both intercept and suppress local input. The PC's place can
+// change while it runs.
+type Source func(context.Context, func() image.Rectangle, Screen, func(Event) bool) error

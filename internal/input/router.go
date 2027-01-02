@@ -2,6 +2,7 @@ package input
 
 import (
 	"image"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -33,6 +34,15 @@ type focus struct {
 	mu      sync.Mutex
 	owner   *router
 	routers []*router // most recently used first
+	next    *handoff
+}
+
+// handoff carries the pointer from one PC straight to the PC beside it.
+type handoff struct {
+	to       *router
+	at, dir  image.Point
+	home     image.Point
+	departed time.Time
 }
 
 func (f *focus) add(r *router) {
@@ -54,7 +64,7 @@ func (f *focus) claim(r *router) bool {
 	if f.owner != nil {
 		return false
 	}
-	f.owner = r
+	f.owner, f.next = r, nil
 	if i := slices.Index(f.routers, r); i > 0 {
 		f.routers = slices.Insert(slices.Delete(f.routers, i, i+1), 0, r)
 	}
@@ -75,6 +85,37 @@ func (f *focus) free() bool {
 	return f.owner == nil
 }
 
+func (f *focus) beside(r *router, at image.Point) *router {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, other := range f.routers {
+		if other != r && at.In(other.place()) {
+			return other
+		}
+	}
+	return nil
+}
+
+func (f *focus) pass(next *handoff) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.next = next
+}
+
+// The PC being left restores the Mac pointer on its own thread just after it
+// gives up focus. Let that finish before the next PC hides the pointer again.
+func (f *focus) arriving(r *router, now time.Time) *handoff {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.next == nil || f.next.to != r || f.owner != nil {
+		return nil
+	}
+	if waited := now.Sub(f.next.departed); waited < 20*time.Millisecond || waited > time.Second {
+		return nil
+	}
+	return f.next
+}
+
 // The shortcut always returns to the Mac first. From the Mac it opens the
 // PC that no edge can reach, or else the last one used.
 func (f *focus) shortcut(r *router) bool {
@@ -84,7 +125,7 @@ func (f *focus) shortcut(r *router) bool {
 		return f.owner == r
 	}
 	for _, other := range f.routers {
-		if other.side == Shortcut {
+		if other.place().Empty() {
 			return other == r
 		}
 	}
@@ -95,14 +136,13 @@ func (f *focus) shortcut(r *router) bool {
 // can specify its workspace dimensions, never the position of the Mac cursor.
 type router struct {
 	focus          *focus
-	side           string
+	place          func() image.Rectangle // on the Mac's desktop, empty if no edge reaches it
 	displays       []image.Rectangle
 	screen         Screen
 	send           func(Event) bool
 	remote, failed bool
 	held           map[int]bool
 	cursor, home   image.Point
-	from           image.Rectangle
 	push           time.Time
 }
 
@@ -153,7 +193,7 @@ func (r *router) toggle(at image.Point) {
 		r.leave()
 		return
 	}
-	r.home, r.from = at, image.Rectangle{}
+	r.home = at
 	r.cursor = image.Pt(r.screen.Width/2, r.screen.Height/2)
 	r.enter()
 }
@@ -171,88 +211,99 @@ func (r *router) pushing(now time.Time, hit bool) bool {
 	return elapsed >= 100*time.Millisecond
 }
 
-// Work in coordinates with the seam at the maximum X of the Mac display
-// and minimum X of the Linux desktop. Y runs along the seam.
-func (r *router) axes(p image.Point) image.Point {
-	switch r.side {
-	case Left:
-		return image.Pt(-p.X, p.Y)
-	case Above:
-		return image.Pt(-p.Y, p.X)
-	case Below:
-		return image.Pt(p.Y, p.X)
-	default:
-		return p
-	}
-}
-
-func (r *router) unaxes(p image.Point) image.Point {
-	if r.side == Above {
-		return image.Pt(p.Y, -p.X)
-	}
-	return r.axes(p)
-}
-
-func (r *router) bounds(b image.Rectangle) image.Rectangle {
-	a, z := r.axes(b.Min), r.axes(b.Max.Sub(image.Pt(1, 1)))
-	box := image.Rectangle{Min: a, Max: z}.Canon()
-	box.Max = box.Max.Add(image.Pt(1, 1))
-	return box
-}
-
-func (r *router) edge(pos image.Point) image.Rectangle {
-	var candidate image.Rectangle
-	for _, display := range r.displays {
-		b := r.bounds(display)
-		if pos.Y >= b.Min.Y && pos.Y < b.Max.Y && (candidate.Empty() || b.Max.X > candidate.Max.X) {
-			candidate = b
+// exit reports the point just outside b that a push from p reaches, and the
+// direction of the push. Corners are protected.
+func exit(p, delta image.Point, b image.Rectangle) (to, dir image.Point, ok bool) {
+	along := b.Inset(24)
+	if p.Y >= along.Min.Y && p.Y < along.Max.Y {
+		if delta.X > 0 && p.X >= b.Max.X-2 {
+			return image.Pt(b.Max.X, p.Y), image.Pt(1, 0), true
+		}
+		if delta.X < 0 && p.X < b.Min.X+2 {
+			return image.Pt(b.Min.X-1, p.Y), image.Pt(-1, 0), true
 		}
 	}
-	if pos.X < candidate.Max.X-2 || pos.X >= candidate.Max.X ||
-		pos.Y < candidate.Min.Y+24 || pos.Y >= candidate.Max.Y-24 {
-		return image.Rectangle{}
+	if p.X >= along.Min.X && p.X < along.Max.X {
+		if delta.Y > 0 && p.Y >= b.Max.Y-2 {
+			return image.Pt(p.X, b.Max.Y), image.Pt(0, 1), true
+		}
+		if delta.Y < 0 && p.Y < b.Min.Y+2 {
+			return image.Pt(p.X, b.Min.Y-1), image.Pt(0, -1), true
+		}
 	}
-	return candidate
+	return image.Point{}, image.Point{}, false
+}
+
+// project maps the center of pixel p from one rectangle to another. A point
+// just outside stays outside.
+func project(p image.Point, from, to image.Rectangle) image.Point {
+	scale := func(n, from, to int) int {
+		return int(math.Floor((float64(n) + .5) * float64(to) / float64(from)))
+	}
+	p = p.Sub(from.Min)
+	return to.Min.Add(image.Pt(scale(p.X, from.Dx(), to.Dx()), scale(p.Y, from.Dy(), to.Dy())))
+}
+
+func (r *router) moveTo(p image.Point) {
+	r.cursor = image.Pt(max(0, min(p.X, r.screen.Width-1)), max(0, min(p.Y, r.screen.Height-1)))
+}
+
+func (r *router) arrive(at, dir image.Point) {
+	if r.screen.Width != 0 {
+		screen := image.Rect(0, 0, r.screen.Width, r.screen.Height)
+		r.moveTo(project(at, r.place(), screen).Add(dir.Mul(12)))
+	}
+	r.enter()
 }
 
 func (r *router) motion(pos, delta image.Point, free bool, now time.Time) {
-	if !r.remote && r.side == Shortcut {
-		return
-	}
-	p, dx := r.axes(pos), r.axes(delta).X
-	size := r.screen
-	var target image.Rectangle
-	if size.Width != 0 {
-		target = r.bounds(image.Rect(0, 0, size.Width, size.Height))
-	}
+	place := r.place()
 	if !r.remote {
-		b := r.edge(p)
-		if !r.pushing(now, free && dx > 0 && !b.Empty() && r.focus.free()) {
+		if next := r.focus.arriving(r, now); next != nil && free && next.at.In(place) {
+			r.home = next.home
+			r.arrive(next.at, next.dir)
 			return
 		}
-		r.from = b
-		r.home = r.unaxes(image.Pt(b.Max.X-16, p.Y))
-		if !target.Empty() {
-			r.cursor = r.unaxes(image.Pt(target.Min.X+12, (p.Y-b.Min.Y)*target.Dy()/b.Dy()))
+		var to, dir image.Point
+		hit := false
+		for _, display := range r.displays {
+			if pos.In(display) {
+				to, dir, hit = exit(pos, delta, display)
+				break
+			}
 		}
-		r.enter()
+		if !r.pushing(now, free && hit && to.In(place) && r.focus.free()) {
+			return
+		}
+		r.home = to.Sub(dir.Mul(16))
+		r.arrive(to, dir)
 		return
 	}
-	if target.Empty() {
+	if r.screen.Width == 0 {
 		r.emit(Event{Type: Move, X: delta.X, Y: delta.Y})
 		return
 	}
-	next := r.cursor.Add(delta)
-	r.cursor = image.Pt(max(0, min(next.X, size.Width-1)), max(0, min(next.Y, size.Height-1)))
-	p = r.axes(r.cursor)
-	back := r.side != Shortcut && len(r.held) == 0 && dx < 0 && p.X == target.Min.X &&
-		p.Y >= 24 && p.Y < target.Max.Y-24
-	if r.pushing(now, back) {
-		if !r.from.Empty() {
-			r.home = r.unaxes(image.Pt(r.from.Max.X-16, r.from.Min.Y+p.Y*r.from.Dy()/target.Dy()))
+	r.moveTo(r.cursor.Add(delta))
+	screen := image.Rect(0, 0, r.screen.Width, r.screen.Height)
+	to, dir, hit := exit(r.cursor, delta, screen)
+	var beside *router
+	onMac := false
+	if hit = hit && len(r.held) == 0 && !place.Empty(); hit {
+		to = project(to, screen, place)
+		onMac = slices.ContainsFunc(r.displays, func(b image.Rectangle) bool { return to.In(b) })
+		if !onMac {
+			beside = r.focus.beside(r, to)
 		}
-		r.leave()
+	}
+	if !r.pushing(now, onMac || beside != nil) {
+		r.emit(Event{Type: Move, X: r.cursor.X, Y: r.cursor.Y})
 		return
 	}
-	r.emit(Event{Type: Move, X: r.cursor.X, Y: r.cursor.Y})
+	if onMac {
+		r.home = to.Add(dir.Mul(15))
+	}
+	r.leave()
+	if beside != nil {
+		r.focus.pass(&handoff{to: beside, at: to, dir: dir, home: r.home, departed: now})
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"image"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,10 +29,13 @@ func (d *inputSink) Send(e input.Event) error { d.events <- e; return nil }
 func (d *inputSink) Check() error             { return nil }
 func (d *inputSink) Close()                   { d.closed.Store(true) }
 
+func testScreens() []image.Rectangle { return []image.Rectangle{image.Rect(0, 0, 1440, 900)} }
+
 func inputServer(t *testing.T, source input.Source) (*host, viewer.Endpoint) {
 	t.Helper()
 	h := newHost(settings{Platform: "darwin", InputSharing: true}, nil)
 	h.captureInput = source
+	h.screens = testScreens
 	server := httptest.NewTLSServer(h.viewer())
 	t.Cleanup(func() { h.shutdown(); server.Close() })
 	endpoint, err := viewer.Probe(t.Context(), strings.TrimPrefix(server.URL, "https://"))
@@ -89,8 +93,8 @@ const localDashboard = "http://127.0.0.1:40000"
 func TestInputLifecycle(t *testing.T) {
 	events := make(chan input.Event, 8)
 	var tapped atomic.Bool
-	h, endpoint := inputServer(t, func(ctx context.Context, side string, screen input.Screen, emit func(input.Event) bool) error {
-		if side != input.Right || screen != (input.Screen{Width: 1440, Height: 900}) {
+	h, endpoint := inputServer(t, func(ctx context.Context, place func() image.Rectangle, screen input.Screen, emit func(input.Event) bool) error {
+		if place() != image.Rect(1440, 0, 2880, 900) || screen != (input.Screen{Width: 1440, Height: 900}) {
 			return errors.New("wrong session settings")
 		}
 		tapped.Store(true)
@@ -203,7 +207,7 @@ func TestInputPermissionAndPairing(t *testing.T) {
 	for _, scenario := range []string{"pin", "wrong-code", "unsupported", "denied", "permission", "rotate", "cancel", "shutdown", "blocked"} {
 		t.Run(scenario, func(t *testing.T) {
 			var tapped atomic.Bool
-			h, e := inputServer(t, func(context.Context, string, input.Screen, func(input.Event) bool) error {
+			h, e := inputServer(t, func(context.Context, func() image.Rectangle, input.Screen, func(input.Event) bool) error {
 				tapped.Store(true)
 				return errors.New("Mac permission denied")
 			})
@@ -291,7 +295,7 @@ func TestInputIgnoresViewerCommandsAndTimesOut(t *testing.T) {
 	for _, test := range []string{"malformed", "no-heartbeat"} {
 		t.Run(test, func(t *testing.T) {
 			stopped := make(chan struct{})
-			h, e := inputServer(t, func(ctx context.Context, _ string, _ input.Screen, emit func(input.Event) bool) error {
+			h, e := inputServer(t, func(ctx context.Context, _ func() image.Rectangle, _ input.Screen, emit func(input.Event) bool) error {
 				defer close(stopped)
 				emit(input.Event{Type: input.Ready})
 				<-ctx.Done()

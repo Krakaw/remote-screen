@@ -6,7 +6,10 @@ const source = readFileSync(require.resolve("../web/app.js"), "utf8");
 
 async function dashboard() {
   const fields = new Map();
-  const element = () => ({hidden: true, classList: {add() {}, remove() {}}, add() {}, replaceChildren() {}});
+  const element = () => ({
+    hidden: true, style: {}, children: [], classList: {add() {}, remove() {}, toggle() {}}, add() {}, replaceChildren() {},
+    append(child) { this.children.push(child); }, remove() {}, setAttribute() {}, setPointerCapture() {}
+  });
   function $(id) {
     if (!fields.has(id)) fields.set(id, element());
     return fields.get(id);
@@ -29,7 +32,7 @@ async function dashboard() {
   let poll, offline = false;
   const actions = [];
   vm.runInNewContext(source, {
-    document: {querySelector: $}, async setupDownloads() {}, AbortSignal,
+    document: {querySelector: $, createElement: element}, async setupDownloads() {}, AbortSignal,
     setTimeout(fn) { poll = fn; },
     async fetch(url, options) {
       if (url === "/control") {
@@ -128,4 +131,35 @@ test("each PC has its own row and controls", async () => {
   assert.equal(part(".approve", 1).hidden, true);
   assert.equal(part(".approve", 2).hidden, false);
   assert.match($("#rotate").title, /stop input/);
+});
+
+test("dragging a PC sends its new place in Mac coordinates", async () => {
+  const {$, info, actions, refresh} = await dashboard();
+  const place = (x, y, right, bottom) => ({Min: {X: x, Y: y}, Max: {X: right, Y: bottom}});
+  info.Screens = [place(0, 0, 1000, 800)];
+  info.Inputs = [
+    {ID: 7, Name: "desk", Side: "right", Paired: true, Ready: true, Place: place(1000, 0, 2000, 500)},
+    {ID: 8, Name: "keys", Side: "shortcut", Paired: true, Ready: true, Place: place(0, 0, 0, 0)}
+  ];
+  await refresh();
+  const desk = $("#desk");
+  assert.equal($("#layout").hidden, false);
+  assert.equal(desk.children.length, 2, "a shortcut-only PC has no place");
+  desk.clientWidth = 300; // 3000 points across, with room on each side
+  const pc = desk.children[1];
+  const drag = async (target, x, y, type = "pointerup") => {
+    pc.onpointerdown({button: 0, pointerId: 1, target, clientX: 50, clientY: 50});
+    pc.onpointermove({clientX: 50 + x, clientY: 50 + y});
+    const left = pc.style.left;
+    await refresh();
+    assert.equal(pc.style.left, left, "polling moved the PC mid-drag");
+    await pc["on" + type]({type});
+    return actions.pop();
+  };
+  assert.deepEqual(await drag(pc, -150, 20), {Action: "placeInput", ID: 7, Place: {X: -500, Y: 200, Width: 1000}});
+  assert.deepEqual(await drag(pc.children[1], -50, 0), {Action: "placeInput", ID: 7, Place: {X: 1000, Y: 0, Width: 500}});
+  assert.equal(await drag(pc, 0, 0), undefined, "a click moved the PC");
+  assert.equal(await drag(pc, 30, 0, "pointercancel"), undefined);
+  await pc.onkeydown({key: "ArrowDown", preventDefault() {}});
+  assert.deepEqual(actions.pop(), {Action: "placeInput", ID: 7, Place: {X: 1000, Y: 10, Width: 1000}});
 });
