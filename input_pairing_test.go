@@ -17,8 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"remote-screen/internal/identity"
 	"remote-screen/internal/input"
+	"remote-screen/internal/privatefile"
 	"remote-screen/internal/viewer"
 )
 
@@ -32,13 +34,8 @@ func pairedHost(t *testing.T) (*host, viewer.Endpoint, func()) {
 		<-ctx.Done()
 		return nil
 	}
-	peer, err := input.LoadHostPair()
-	if err != nil {
+	if err := h.loadInputPeers(); err != nil {
 		t.Fatal(err)
-	}
-	if peer != nil {
-		h.next++
-		h.inputPeer, h.peerID = peer, h.next
 	}
 	cert, err := certificate("", "", []net.IP{net.IPv4(127, 0, 0, 1)}, true)
 	if err != nil {
@@ -71,7 +68,7 @@ func enroll(t *testing.T, h *host, e viewer.Endpoint) (context.CancelFunc, <-cha
 	}()
 	select {
 	case pending := <-states:
-		s := h.status().Input
+		s := inputState(h)
 		if !pending.Pending || !s.Pending || !pending.Remember || pending.Check != s.Check || len(s.Check) != 6 {
 			t.Fatal("missing one-time verification")
 		}
@@ -94,7 +91,7 @@ func enroll(t *testing.T, h *host, e viewer.Endpoint) (context.CancelFunc, <-cha
 					t.Fatal("bad newly paired state")
 				}
 				name := identity.Name()
-				if p, _ := viewer.LoadInputPair(); name == "" || s.Name != name || p == nil || p.Name != name || h.status().Input.Name != name {
+				if p, _ := viewer.LoadInputPair(); name == "" || s.Name != name || p == nil || p.Name != name || inputState(h).Name != name {
 					t.Fatal("pairing did not exchange names")
 				}
 				return cancel, done, states
@@ -110,7 +107,7 @@ func enroll(t *testing.T, h *host, e viewer.Endpoint) (context.CancelFunc, <-cha
 func waitPeerOffline(t *testing.T, h *host) input.Status {
 	t.Helper()
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
-		if s := h.status().Input; s.Paired && s.Offline && !s.Ready && !s.Pending {
+		if s := inputState(h); s.Paired && s.Offline && !s.Ready && !s.Pending {
 			return s
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -139,11 +136,11 @@ func TestPersistentInputPair(t *testing.T) {
 			t.Fatal("setup code in saved pairing")
 		}
 	}
-	if rotateFromDashboard(h) != 204 || !h.status().Input.Ready {
+	if rotateFromDashboard(h) != 204 || !inputState(h).Ready {
 		t.Fatal("display code rotation unpaired input")
 	}
 	h.mu.Lock()
-	h.sharing.stop()
+	h.sharing[0].stop()
 	h.mu.Unlock()
 	if s := nextInput(t, states); !s.Offline || !s.Paired || s.Remote {
 		t.Fatal("missing reconnect state")
@@ -180,7 +177,7 @@ func TestPersistentInputPair(t *testing.T) {
 			break
 		}
 	}
-	id := h2.status().Input.ID
+	id := inputState(h2).ID
 	if inputAction(h2, id+1, "stopInput", localDashboard) != 409 {
 		t.Fatal("stale action unpaired device")
 	}
@@ -191,7 +188,7 @@ func TestPersistentInputPair(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitInputClosed(t, h2)
-	if peer, err := input.LoadHostPair(); err != nil || peer != nil {
+	if peers, err := input.LoadHostPairs(); err != nil || peers != nil {
 		t.Fatal("host retained pairing")
 	}
 	if peer, err := viewer.LoadInputPair(); err != nil || peer != nil {
@@ -220,7 +217,7 @@ func TestViewerUnpair(t *testing.T) {
 	if saved, err := viewer.LoadInputPair(); err != nil || saved != nil {
 		t.Fatal("viewer key remained after unpair")
 	}
-	if saved, err := input.LoadHostPair(); err != nil || saved != nil {
+	if saved, err := input.LoadHostPairs(); err != nil || saved != nil {
 		t.Fatal("Mac did not revoke viewer")
 	}
 }
@@ -234,7 +231,7 @@ func TestInputProofBoundToConnectionAndAction(t *testing.T) {
 	s := waitPeerOffline(t, h)
 	p, _ := viewer.LoadInputPair()
 	key := ed25519.NewKeyFromSeed(p.Seed)
-	for _, tc := range []string{"replay", "action", "side", "other", "omit", "legacy"} {
+	for _, tc := range []string{"replay", "action", "side", "other", "omit"} {
 		t.Run(tc, func(t *testing.T) {
 			c := dialInputTest(t, e)
 			req := input.Request{Side: p.Side, Action: input.Resume}
@@ -257,8 +254,6 @@ func TestInputProofBoundToConnectionAndAction(t *testing.T) {
 				req.Side = input.Left
 			case "omit":
 				req.Proof = nil
-			case "legacy":
-				req = input.Request{Side: p.Side, Code: h.code}
 			}
 			c.SetReadDeadline(time.Now().Add(time.Second))
 			if err := c.WriteJSON(req); err != nil {
@@ -268,7 +263,7 @@ func TestInputProofBoundToConnectionAndAction(t *testing.T) {
 			if c.ReadJSON(&msg) != nil || msg.Type != input.Failure && msg.Type != input.Unpaired {
 				t.Fatal("invalid request reached the Mac approval or capture path")
 			}
-			if got := h.status().Input; got.ID != s.ID || !got.Offline || got.Pending {
+			if got := inputState(h); got.ID != s.ID || !got.Offline || got.Pending {
 				t.Fatal("existing pairing changed")
 			}
 		})
@@ -295,7 +290,7 @@ func TestOfflineViewerUnpair(t *testing.T) {
 	if local, err := viewer.LoadInputPair(); err != nil || local != nil {
 		t.Fatal("unpair retained Linux credential")
 	}
-	if !h.status().Input.Offline {
+	if !inputState(h).Offline {
 		t.Fatal("sent revocation with no connection")
 	}
 	dir, _ := os.UserConfigDir()
@@ -343,7 +338,7 @@ func TestOfflineViewerUnpair(t *testing.T) {
 	c = dialInputTest(t, e)
 	var msg input.Event
 	c.SetReadDeadline(time.Now().Add(time.Second))
-	if c.WriteJSON(n.Request) != nil || c.ReadJSON(&msg) != nil || msg.Type != input.Unpaired || !h.status().Input.Ready {
+	if c.WriteJSON(n.Request) != nil || c.ReadJSON(&msg) != nil || msg.Type != input.Unpaired || !inputState(h).Ready {
 		t.Fatal("old revocation affected a different key")
 	}
 	c.Close()
@@ -364,7 +359,7 @@ func TestInputPairAfterPermissionChange(t *testing.T) {
 	if s := nextInput(t, updates); !s.Pending || !s.Remember {
 		t.Fatal("expected a first-time pairing")
 	}
-	first := h.status().Input.ID
+	first := inputState(h).ID
 	if inputAction(h, first, "approveInput", localDashboard) != 204 {
 		t.Fatal("approval failed")
 	}
@@ -404,7 +399,7 @@ func TestInputPairAfterPermissionChange(t *testing.T) {
 			break
 		}
 	}
-	if !offline || h.status().Input.ID != old.ID {
+	if !offline || inputState(h).ID != old.ID {
 		t.Fatal("did not keep original pairing over a screen lock")
 	}
 	cancel()
@@ -418,5 +413,108 @@ func TestInputPairAfterPermissionChange(t *testing.T) {
 	}
 	if p, err := viewer.LoadInputPair(); err != nil || p != nil {
 		t.Fatal("offline revocation did not clear viewer")
+	}
+}
+
+// A second PC speaks the protocol directly. The real viewer keeps its one
+// Mac in a per-user file that this process already uses.
+func TestSeveralPairedPCs(t *testing.T) {
+	isolateConfig(t)
+	h, e, closeHost := pairedHost(t)
+	_, done, _ := enroll(t, h, e)
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	request := func(e viewer.Endpoint, action, side, code string) (*websocket.Conn, input.Event) {
+		t.Helper()
+		c := dialInputTest(t, e)
+		req := input.Request{Action: action, Side: side, Code: code, Name: "second"}
+		state := c.NetConn().(*tls.Conn).ConnectionState()
+		if err := req.Sign(&state, key); err != nil {
+			t.Fatal(err)
+		}
+		c.SetReadDeadline(time.Now().Add(4 * time.Second))
+		var msg input.Event
+		if c.WriteJSON(req) != nil || c.ReadJSON(&msg) != nil {
+			t.Fatal("no reply")
+		}
+		return c, msg
+	}
+	expect := func(c *websocket.Conn, want string) {
+		t.Helper()
+		var msg input.Event
+		for msg.Type == "" || msg.Type == input.Ping {
+			msg = input.Event{}
+			if err := c.ReadJSON(&msg); err != nil {
+				t.Fatal(err)
+			}
+			if msg.Type == input.Ping {
+				input.Write(c, input.Event{Type: input.Pong})
+			}
+		}
+		if msg.Type != want {
+			t.Fatal("wanted", want, "got", msg)
+		}
+	}
+	if _, msg := request(e, input.Pair, input.Right, h.code); msg.Type != input.Failure || !strings.Contains(msg.Text, "position") {
+		t.Fatal("two PCs share an edge", msg)
+	}
+	c, msg := request(e, input.Pair, input.Left, h.code)
+	if msg.Type != input.Verify {
+		t.Fatal("paired Mac refused another PC", msg)
+	}
+	list := h.status().Inputs
+	if len(list) != 2 || !list[0].Ready || !list[1].Pending || list[1].Check != msg.Text {
+		t.Fatal("request disturbed the first PC", list)
+	}
+	if _, msg := request(e, input.Pair, input.Above, h.code); msg.Type != input.Failure {
+		t.Fatal("accepted two requests at once", msg)
+	}
+	if inputAction(h, list[1].ID, "approveInput", localDashboard) != 204 {
+		t.Fatal("cannot approve")
+	}
+	expect(c, input.Approved)
+	input.Write(c, input.Event{Type: input.Saved})
+	expect(c, input.Paired)
+	input.Write(c, input.Event{Type: input.ScreenSize, X: 1440, Y: 900})
+	expect(c, input.Ready)
+	if list = h.status().Inputs; len(list) != 2 || !list[0].Ready || !list[1].Ready || !list[1].Paired || list[1].Name != "second" {
+		t.Fatal("PCs are not connected together", list)
+	}
+
+	closeHost()
+	h2, e2, _ := pairedHost(t)
+	if list = h2.status().Inputs; len(list) != 2 || !list[0].Offline || !list[1].Offline || list[1].Side != input.Left {
+		t.Fatal("restart lost a PC", list)
+	}
+	if c, msg = request(e2, input.Resume, input.Left, ""); msg.Type != input.Paired {
+		t.Fatal("second PC cannot reconnect", msg)
+	}
+	if inputAction(h2, list[0].ID, "stopInput", localDashboard) != 204 {
+		t.Fatal("cannot unpair the first PC")
+	}
+	saved, err := input.LoadHostPairs()
+	if err != nil || len(saved) != 1 || !bytes.Equal(saved[0].PublicKey, key.Public().(ed25519.PublicKey)) {
+		t.Fatal("unpairing one PC changed the other", saved, err)
+	}
+	if left := h2.status().Inputs; len(left) != 1 || left[0].ID != list[1].ID || left[0].Offline {
+		t.Fatal("unpairing one PC disconnected the other", left)
+	}
+	select {
+	case err := <-done:
+		t.Fatal("first viewer stopped retrying", err)
+	default:
+	}
+}
+
+func TestSinglePairFileFromOlderVersion(t *testing.T) {
+	isolateConfig(t)
+	key, _, _ := ed25519.GenerateKey(rand.Reader)
+	old, _ := json.Marshal(input.HostPair{PublicKey: key, IP: "192.168.1.9", Side: input.Above, Name: "desk"})
+	dir, _ := os.UserConfigDir()
+	if err := privatefile.Create(filepath.Join(dir, "Remote Screen", "input-viewer.json"), old); err != nil {
+		t.Fatal(err)
+	}
+	pairs, err := input.LoadHostPairs()
+	if err != nil || len(pairs) != 1 || !bytes.Equal(pairs[0].PublicKey, key) || pairs[0].Name != "desk" {
+		t.Fatal("update lost the existing pairing", pairs, err)
 	}
 }

@@ -124,20 +124,22 @@ func hostInputState(handle C.uintptr_t) C.int {
 	h := cgo.Handle(handle).Value().(*host)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.sharing == nil {
-		if h.inputPeer != nil {
-			return 5
+	// A request needs an answer. Otherwise show the PC furthest along.
+	state := 0
+	for _, s := range h.sharing {
+		switch {
+		case s.Pending:
+			return 1
+		case s.Remote:
+			state = 4
+		case s.Ready:
+			state = max(state, 3)
+		default:
+			state = max(state, 2)
 		}
-		return 0
 	}
-	if h.sharing.Pending {
-		return 1
+	if state == 0 && len(h.inputPeers) > 0 {
+		state = 5
 	}
-	if !h.sharing.Ready {
-		return 2
-	}
-	if h.sharing.Remote {
-		return 4
-	}
-	return 3
+	return C.int(state)
 }

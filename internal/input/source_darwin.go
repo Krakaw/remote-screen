@@ -47,6 +47,8 @@ func parkPoint(home image.Point, displays []image.Rectangle) image.Point {
 	return home
 }
 
+var macFocus focus
+
 // Capture owns its own run loop. The main thread can be running AppKit, the
 // shared role picker, or a command-line host with no AppKit loop at all.
 func Capture(ctx context.Context, side string, screen Screen, send func(Event) bool) error {
@@ -61,17 +63,21 @@ func Capture(ctx context.Context, side string, screen Screen, send func(Event) b
 	if C.rsSessionAvailable() == 0 {
 		return errors.New("Unlock the Mac and leave any secure text field before sharing.")
 	}
-	r := &router{side: side, screen: screen, displays: macScreens(), send: send}
+	r := &router{focus: &macFocus, side: side, screen: screen, displays: macScreens(), send: send}
 	if len(r.displays) == 0 {
 		return errors.New("No active Mac display.")
 	}
 	h := cgo.NewHandle(r)
 	defer h.Delete()
+	// Runs after rsCloseTap. Another PC must not take the cursor until this
+	// one has restored it.
+	defer macFocus.drop(r)
 	tap := C.rsOpenTap(C.uintptr_t(h))
 	if tap == nil {
 		return errors.New("Check Accessibility and Input Monitoring on the Mac. Reopen Remote Screen.")
 	}
 	defer C.rsCloseTap(tap)
+	macFocus.add(r)
 	r.emit(Event{Type: Ready})
 	last := time.Now().UnixMilli()
 	for ctx.Err() == nil && !r.failed {

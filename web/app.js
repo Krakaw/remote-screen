@@ -50,9 +50,11 @@ function dashboard(info) {
     } catch { window.prompt("Copy viewer address", link()); }
   };
   $("#rotate").onclick = () => control("rotate");
-  function renderInput(s) {
-    const approve = $("#approveInput"), stop = $("#stopInput");
-    const status = $("#inputStatus"), details = $("#inputInfo"), check = $("#inputCheck");
+  function renderInput(s, active) {
+    const row = $("#inputRow").content.firstElementChild.cloneNode(true);
+    const approve = row.querySelector(".approve"), stop = row.querySelector(".stop");
+    const status = row.querySelector("strong"), details = row.querySelector("p"), check = row.querySelector("output");
+    $("#inputs").append(row);
     approve.hidden = !s.Pending;
     stop.hidden = !s.ID;
     check.hidden = !s.Pending;
@@ -77,22 +79,30 @@ function dashboard(info) {
       status.textContent = "Paired with " + peer + " · " + position;
       details.textContent = s.Error || "Waiting for the paired PC. It can reconnect without another code.";
     } else {
-      status.textContent = (s.Ready ? (s.Remote ? "Controlling the PC" : "Controlling the Mac") : "Waiting for permissions") +
+      status.textContent = (s.Ready ? (s.Remote ? "Controlling the PC" : active ? "Controlling " + (active.Name || active.IP) : "Controlling the Mac") : "Waiting for permissions") +
         " · " + peer + " · " + position;
       details.textContent = s.Error || (s.Ready ?
         "Press Ctrl + Option + Space on the Mac to switch." + (s.Relative ? " Use this shortcut to return from the PC." : "") :
         "Allow remote interaction on the PC and Accessibility on the Mac if prompted.");
     }
   }
-  let previous, revision = 0;
+  let previous, previousInputs, revision = 0;
   function render(data) {
     $("#online").textContent = "Host online";
     $("#online").classList.remove("off");
     code = data.Code;
     $("#code").value = data.Code.slice(0, 4) + " " + data.Code.slice(4);
     $("#inputSharing").hidden = !data.InputSharing;
-    $("#rotate").title = data.Input?.ID && !data.Input.Paired ? "Generate a new code and stop input sharing" : "Generate a new code";
-    if (data.InputSharing) renderInput(data.Input);
+    $("#rotate").title = data.Inputs.some(s => !s.Paired) ? "Generate a new code and stop input sharing" : "Generate a new code";
+    // Rebuild only on a change, so polling never replaces a button mid-click.
+    const inputs = JSON.stringify([data.Inputs, data.InputError]);
+    if (previousInputs !== inputs) {
+      previousInputs = inputs;
+      $("#inputs").replaceChildren();
+      const active = data.Inputs.find(s => s.Remote);
+      for (const s of data.Inputs) renderInput(s, active);
+      if (!data.Inputs.length || data.InputError) renderInput({Error: data.InputError});
+    }
     const current = JSON.stringify(data.Displays);
     if (previous === current) return;
     previous = current;
@@ -114,7 +124,7 @@ function dashboard(info) {
     $("#online").textContent = "Host offline";
     $("#online").classList.add("off");
     $("#code").value = "—";
-    previous = undefined;
+    previous = previousInputs = undefined;
     $("#displays").replaceChildren();
     $("#count").textContent = "0";
     $("#empty").hidden = true;

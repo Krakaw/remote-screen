@@ -230,7 +230,7 @@ func (a *app) paint() *image.RGBA {
 		} else if a.phase >= hosting {
 			first, second = "Choose Viewer on the other computer.", "Compare the fingerprints before pairing."
 		}
-		if p.side != "" || (p.phase >= hosting && p.info.Input.ID != 0) {
+		if p.side != "" || (p.phase >= hosting && len(p.info.Inputs) != 0) {
 			title = "Share mouse and keyboard"
 			first, second = "Use the Mac’s controls in the PC’s apps.", "Each computer keeps its own desktop."
 		}
@@ -287,15 +287,20 @@ func (p *painter) form(x, y, w int) {
 			p.text(x, y+322, 13, muted, "You can switch roles later.")
 		}
 	case hosting:
-		if p.info.Input.ID != 0 {
-			p.hostInput(x, y, w)
+		if s := p.shownInput(); s != nil {
+			p.hostInput(x, y, w, *s)
 			return
+		}
+		titleWidth := w
+		if len(p.info.Inputs) != 0 {
+			titleWidth -= 126
+			p.button("nextInput", x+w-116, y-23, 116, 31, "Paired PCs  ›", ink, paper)
 		}
 		title := "Hosting this desktop"
 		if p.info.Name != "" {
 			title = "Hosting as " + p.info.Name
 		}
-		p.text(x, y, -25, ink, p.clip(title, -25, w))
+		p.text(x, y, -25, ink, p.clip(title, -25, titleWidth))
 		p.text(x, y+35, 14, muted, "Viewer address")
 		addr := p.info.Addresses[p.address]
 		if len(p.info.Addresses) > 1 {
@@ -308,8 +313,8 @@ func (p *painter) form(x, y, w int) {
 		p.fingerprint(x, y+150, w, p.info.Fingerprint)
 		p.button("dashboard", x, y+266, 202, 43, "Open dashboard", white, orange)
 		p.button("stopHost", x+214, y+266, w-214, 43, "Stop hosting", ink, paper)
-		if p.info.Input.Error != "" {
-			p.messageText(x, y+331, w, p.info.Input.Error)
+		if p.info.InputError != "" {
+			p.messageText(x, y+331, w, p.info.InputError)
 		} else if p.status != "" {
 			p.message(x, y+331, w)
 		}

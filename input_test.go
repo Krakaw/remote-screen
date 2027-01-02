@@ -64,10 +64,19 @@ func nextInput[T any](t *testing.T, ch <-chan T) T {
 	}
 }
 
+// inputState is the only PC's state, or the last error without one.
+func inputState(h *host) input.Status {
+	s := h.status()
+	if len(s.Inputs) == 0 {
+		return input.Status{Error: s.InputError}
+	}
+	return s.Inputs[0]
+}
+
 func waitInputClosed(t *testing.T, h *host) {
 	t.Helper()
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
-		if h.status().Input.ID == 0 {
+		if inputState(h).ID == 0 {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -117,14 +126,14 @@ func TestInputLifecycle(t *testing.T) {
 	}
 	start()
 	state := nextInput(t, updates)
-	pending := h.status().Input
+	pending := inputState(h)
 	if !pending.Pending || pending.IP != "127.0.0.1" || len(pending.Check) != 6 || state.Check != pending.Check {
 		t.Fatal("missing matching local approval")
 	}
 	status := httptest.NewRecorder()
 	h.viewer().ServeHTTP(status, httptest.NewRequest("GET", "https://host/mode", nil))
 	var public map[string]any
-	if json.Unmarshal(status.Body.Bytes(), &public) != nil || public["InputSharing"] != true || public["Input"] != nil || public["Code"] != nil {
+	if json.Unmarshal(status.Body.Bytes(), &public) != nil || public["InputSharing"] != true || public["Inputs"] != nil || public["Code"] != nil {
 		t.Fatal("unsafe public status")
 	}
 	if inputAction(h, pending.ID, "approveInput", "https://example.org") != 403 ||
@@ -148,7 +157,7 @@ func TestInputLifecycle(t *testing.T) {
 
 	start()
 	nextInput(t, updates)
-	id := h.status().Input.ID
+	id := inputState(h).ID
 	if id == pending.ID || inputAction(h, pending.ID, "approveInput", localDashboard) != 409 || inputAction(h, id, "approveInput", localDashboard) != 204 {
 		t.Fatal("stale or failed approval")
 	}
@@ -172,7 +181,7 @@ func TestInputLifecycle(t *testing.T) {
 			t.Fatal("event ordering or delivery")
 		}
 	}
-	if s := nextInput(t, updates); !s.Remote || !h.status().Input.Remote {
+	if s := nextInput(t, updates); !s.Remote || !inputState(h).Remote {
 		t.Fatal("focus not visible")
 	}
 	if inputAction(h, id, "stopInput", localDashboard) != 204 {
@@ -233,7 +242,7 @@ func TestInputPermissionAndPairing(t *testing.T) {
 			switch scenario {
 			case "denied", "permission", "rotate", "cancel", "shutdown":
 				nextInput(t, state)
-				s := h.status().Input
+				s := inputState(h)
 				switch scenario {
 				case "rotate":
 					inputAction(h, 0, "rotate", localDashboard)
@@ -295,7 +304,7 @@ func TestInputIgnoresViewerCommandsAndTimesOut(t *testing.T) {
 			if c.ReadJSON(&msg) != nil || msg.Type != input.Verify {
 				t.Fatal("no approval")
 			}
-			inputAction(h, h.status().Input.ID, "approveInput", localDashboard)
+			inputAction(h, inputState(h).ID, "approveInput", localDashboard)
 			if c.ReadJSON(&msg) != nil || msg.Type != input.Approved {
 				t.Fatal("approval failed")
 			}

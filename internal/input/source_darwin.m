@@ -171,7 +171,13 @@ static CGEventRef route(CGEventTapProxy proxy, CGEventType type, CGEventRef even
             break;
     }
     switch (routeMacInput(tap->router, &m)) {
-        case RSPass: return event;
+        case RSPass:
+            // The shortcut belongs to another PC's tap, which needs the key up too.
+            if (m.kind == RSToggle) {
+                tap->shortcut = false;
+                tap->localModifiers = 0;
+            }
+            return event;
         case RSEnter:
             if (CGDisplayHideCursor(kCGDirectMainDisplay) != kCGErrorSuccess) {
                 tap->failed = tap->cursorError = true;

@@ -32,7 +32,6 @@ import (
 	"remote-screen/internal/desktop"
 	"remote-screen/internal/discovery"
 	"remote-screen/internal/identity"
-	"remote-screen/internal/input"
 	"remote-screen/internal/privatefile"
 )
 
@@ -204,15 +203,10 @@ func startHost(opts hostOptions) (*runningHost, error) {
 		return nil, fmt.Errorf("cannot initialize the host pairing code: %w", err)
 	}
 	if cfg.InputPairing {
-		peer, err := input.LoadHostPair()
-		if err != nil {
+		if err := serverHost.loadInputPeers(); err != nil {
 			local.Close()
 			public.Close()
-			return nil, fmt.Errorf("cannot read the saved input viewer: %w", err)
-		}
-		if peer != nil {
-			serverHost.next++
-			serverHost.inputPeer, serverHost.peerID = peer, serverHost.next
+			return nil, fmt.Errorf("cannot read the saved input viewers: %w", err)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -235,7 +229,7 @@ func startHost(opts hostOptions) (*runningHost, error) {
 func (h *runningHost) Errors() <-chan error { return h.issues }
 func (h *runningHost) Info() desktop.HostInfo {
 	s := h.status()
-	return desktop.HostInfo{Name: s.Name, Addresses: s.URLs, Code: s.Code, Fingerprint: s.Fingerprint, Connected: len(s.Displays), Input: s.Input, Dashboard: h.dashboardURL}
+	return desktop.HostInfo{Name: s.Name, Addresses: s.URLs, Code: s.Code, Fingerprint: s.Fingerprint, Connected: len(s.Displays), Inputs: s.Inputs, InputError: s.InputError, Dashboard: h.dashboardURL}
 }
 func (h *runningHost) Stop() {
 	h.cancel()

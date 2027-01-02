@@ -52,17 +52,18 @@
   </div>
   <section id="inputSharing" hidden aria-labelledby="inputTitle">
    <h2 id="inputTitle">Mouse and keyboard</h2>
-   <div class="row">
-    <div aria-live="polite">
-     <strong id="inputStatus"></strong>
-     <p id="inputInfo"></p>
-     <output id="inputCheck" hidden></output>
+   <div id="inputs" aria-live="polite"></div>
+   <template id="inputRow"><div class="row">
+    <div>
+     <strong></strong>
+     <p></p>
+     <output hidden></output>
     </div>
     <div class="inputActions">
-     <button id="stopInput" hidden>Stop sharing</button>
-     <button id="approveInput" hidden>Numbers match · Allow</button>
+     <button class="stop" hidden>Stop sharing</button>
+     <button class="approve" hidden>Numbers match · Allow</button>
     </div>
-   </div>
+   </div></template>
   </section>
   <h2>Connected displays <span id="count">0</span></h2>
   <div id="displays"></div>

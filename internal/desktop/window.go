@@ -53,6 +53,8 @@ type app struct {
 	server       Host
 	info         HostInfo
 	address      int
+	inputID      int  // PC on the host screen
+	showCode     bool // pairing code chosen over the PCs
 	stopped      <-chan struct{}
 	options
 	win                           *platform.Window

@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,7 +24,8 @@ type HostInfo struct {
 	Code, Fingerprint, Dashboard string
 	Name                         string
 	Connected                    int
-	Input                        input.Status
+	Inputs                       []input.Status
+	InputError                   string
 }
 
 // ShowSettings opens native preferences on platforms that provide them.
@@ -69,9 +71,18 @@ func (a *app) hostAction(key string) {
 	case hosting, confirmStop:
 		switch key {
 		case "approveInput", "stopInput":
-			if h, ok := a.server.(interface{ ControlInput(int, bool) }); ok && a.info.Input.ID != 0 {
-				h.ControlInput(a.info.Input.ID, key == "approveInput")
+			if h, ok := a.server.(interface{ ControlInput(int, bool) }); ok && len(a.info.Inputs) != 0 {
+				// Act on the PC that was on screen, even if the list has since changed.
+				h.ControlInput(a.inputID, key == "approveInput")
 				a.refresh = time.Time{}
+			}
+		case "nextInput":
+			if list := a.info.Inputs; len(list) != 0 {
+				next := slices.IndexFunc(list, func(s input.Status) bool { return s.ID == a.inputID }) + 1
+				a.showCode = !a.showCode && next == len(list)
+				if !a.showCode {
+					a.inputID = list[next%len(list)].ID
+				}
 			}
 		case "dashboard":
 			if err := a.server.OpenDashboard(); err != nil {
@@ -80,7 +91,7 @@ func (a *app) hostAction(key string) {
 		case "nextAddress":
 			a.address = (a.address + 1) % len(a.info.Addresses)
 		case "stopHost":
-			if info := a.server.Info(); (info.Connected > 0 || info.Input.ID != 0) && a.phase != confirmStop {
+			if info := a.server.Info(); (info.Connected > 0 || len(info.Inputs) != 0) && a.phase != confirmStop {
 				a.phase = confirmStop
 			} else {
 				a.endHost("")
@@ -121,7 +132,7 @@ func (a *app) updateHost(now time.Time) {
 		if !now.Before(a.refresh) {
 			a.refresh = now.Add(500 * time.Millisecond)
 			info := a.server.Info()
-			if info.Name != a.info.Name || info.Code != a.info.Code || info.Connected != a.info.Connected || info.Input != a.info.Input {
+			if info.Name != a.info.Name || info.Code != a.info.Code || info.Connected != a.info.Connected || !slices.Equal(info.Inputs, a.info.Inputs) || info.InputError != a.info.InputError {
 				a.info = info
 				a.dirty = true
 			}

@@ -31,7 +31,7 @@ func TestCrossing(t *testing.T) {
 		t.Run(tc.side, func(t *testing.T) {
 			d := &recorder{ScreenSize: Screen{1200, 600}}
 			sink := Receiver{Device: d}
-			r := router{side: tc.side, displays: []image.Rectangle{image.Rect(0, 0, 1000, 800)}, screen: d.Screen(), send: func(e Event) bool {
+			r := router{focus: &focus{}, side: tc.side, displays: []image.Rectangle{image.Rect(0, 0, 1000, 800)}, screen: d.Screen(), send: func(e Event) bool {
 				if err := sink.Apply(e); err != nil {
 					t.Fatal(err)
 				}
@@ -88,12 +88,13 @@ func TestExposedEdgesOnly(t *testing.T) {
 func TestShortcutReleasesAndRelativeMotion(t *testing.T) {
 	d := &recorder{}
 	sink := Receiver{Device: d}
-	r := router{side: Shortcut, send: func(e Event) bool {
+	r := router{focus: &focus{}, side: Shortcut, send: func(e Event) bool {
 		if err := sink.Apply(e); err != nil {
 			t.Fatal(err)
 		}
 		return true
 	}}
+	r.focus.add(&r)
 	at := image.Pt(10, 80)
 	r.motion(at, image.Pt(2, 4), true, time.Now())
 	r.press(30, true)
@@ -114,6 +115,79 @@ func TestShortcutReleasesAndRelativeMotion(t *testing.T) {
 	if !reflect.DeepEqual(d.events, want) {
 		t.Fatal("incorrect sequence", d.events)
 	}
+}
+
+// Deliver each event to every PC's router, as the chain of event taps does,
+// until one of them consumes it.
+func TestOnlyOnePCHasFocus(t *testing.T) {
+	var f focus
+	pc := func(side string) *router {
+		r := &router{focus: &f, side: side, displays: []image.Rectangle{image.Rect(0, 0, 1000, 800)},
+			screen: Screen{1200, 600}, send: func(Event) bool { return true }}
+		f.add(r)
+		return r
+	}
+	left, right := pc(Left), pc(Right)
+	taps := []*router{right, left}
+	now := time.Now()
+	push := func(at, delta image.Point) {
+		for range 3 {
+			now = now.Add(120 * time.Millisecond)
+			for _, r := range taps {
+				was := r.remote
+				if r.motion(at, delta, true, now); was || r.remote {
+					break
+				}
+			}
+		}
+	}
+	shortcut := func() {
+		for _, r := range taps {
+			was := r.remote
+			if r.toggle(image.Pt(500, 400)); was != r.remote {
+				break
+			}
+		}
+	}
+	check := func(step string, want *router) {
+		t.Helper()
+		for _, r := range taps {
+			if r.remote != (r == want) {
+				t.Fatal(step, "gave the wrong computer focus:", r.side, r.remote)
+			}
+		}
+	}
+	push(image.Pt(999, 400), image.Pt(10, 0))
+	check("right edge", right)
+	// The left PC's tap is behind the right one here. Put it in front, where
+	// it sees everything meant for the right PC.
+	taps = []*router{left, right}
+	for range 3 {
+		now = now.Add(120 * time.Millisecond)
+		left.motion(image.Pt(0, 400), image.Pt(-10, 0), true, now)
+	}
+	check("left edge while away", right)
+	shortcut()
+	check("shortcut home", nil)
+	shortcut()
+	check("shortcut to last used", right)
+	shortcut()
+	push(image.Pt(0, 400), image.Pt(-10, 0))
+	check("left edge", left)
+	shortcut()
+	shortcut()
+	check("shortcut to new last used", left)
+
+	// A connection lost while remote must not lock everyone else out.
+	f.drop(left)
+	taps = []*router{right}
+	shortcut()
+	check("shortcut after loss", right)
+	shortcut()
+	only := pc(Shortcut)
+	taps = []*router{right, only}
+	shortcut()
+	check("shortcut-only PC", only)
 }
 
 func TestMacKeys(t *testing.T) {

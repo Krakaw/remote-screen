@@ -70,7 +70,7 @@ func hostPairPath() (string, error) {
 	return privatefile.Path("Remote Screen", "input-viewer.json")
 }
 
-func LoadHostPair() (*HostPair, error) {
+func LoadHostPairs() ([]HostPair, error) {
 	path, err := hostPairPath()
 	if err != nil {
 		return nil, err
@@ -82,34 +82,40 @@ func LoadHostPair() (*HostPair, error) {
 	if err != nil {
 		return nil, err
 	}
-	var p HostPair
-	if json.Unmarshal(data, &p) != nil || len(p.PublicKey) != ed25519.PublicKeySize ||
-		!ValidSide(p.Side) || net.ParseIP(p.IP) == nil {
-		return nil, errors.New("invalid saved input viewer")
+	invalid := errors.New("invalid saved input viewers")
+	var pairs []HostPair
+	if json.Unmarshal(data, &pairs) != nil {
+		// Versions limited to one viewer saved it as a bare object.
+		pairs = make([]HostPair, 1)
+		if json.Unmarshal(data, &pairs[0]) != nil {
+			return nil, invalid
+		}
 	}
-	p.Name = identity.Valid(p.Name)
-	return &p, nil
+	for i := range pairs {
+		p := &pairs[i]
+		if len(p.PublicKey) != ed25519.PublicKeySize || !ValidSide(p.Side) || net.ParseIP(p.IP) == nil {
+			return nil, invalid
+		}
+		p.Name = identity.Valid(p.Name)
+	}
+	return pairs, nil
 }
 
-func (p HostPair) Save() error {
+// SaveHostPairs replaces the whole list. Any viewer left out is revoked.
+func SaveHostPairs(pairs []HostPair) error {
 	path, err := hostPairPath()
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(p)
+	if len(pairs) == 0 {
+		if err := os.Remove(path); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	data, err := json.Marshal(pairs)
 	if err != nil {
 		return err
 	}
-	return privatefile.Create(path, data)
-}
-
-func ForgetHostPair() error {
-	path, err := hostPairPath()
-	if err != nil {
-		return err
-	}
-	if err := os.Remove(path); !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return privatefile.Write(path, data)
 }

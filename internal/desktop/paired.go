@@ -13,9 +13,9 @@ import (
 // display launches still take precedence over input sharing.
 func (a *app) restorePair(chooseRole bool) {
 	if runtime.GOOS == "darwin" && chooseRole {
-		if p, err := input.LoadHostPair(); err != nil {
-			a.status = "Could not read the saved input viewer."
-		} else if p != nil {
+		if pairs, err := input.LoadHostPairs(); err != nil {
+			a.status = "Could not read the saved input viewers."
+		} else if len(pairs) > 0 {
 			a.hostAction("startHost")
 		}
 		return

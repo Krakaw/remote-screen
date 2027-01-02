@@ -62,9 +62,11 @@ Use an updated **Mac host** and **Windows or Linux desktop viewer**. Each comput
 3. On Wayland, allow remote interaction with both keyboard and pointer. On the Mac, allow **Accessibility** or **Device Control and Data Access** under **System Settings → Privacy & Security** if prompted. Input starts on the Mac.
 4. Push through the chosen edge or press **Ctrl + Option + Space** to switch computers. The shortcut works in both directions, including on Wayland desktops that only support relative motion.
 
-**Pair once.** Reopening the apps or restoring the network reconnects the same two computers without another code or number comparison. Choose **Pause sharing** on the PC to change settings or use **Extra monitor**. Choose **Unpair** on the PC or **Unpair PC** on the Mac to revoke access, even when the other computer is offline.
+**Pair once.** Reopening the apps or restoring the network reconnects the same computers without another code or number comparison. Choose **Pause sharing** on the PC to change settings or use **Extra monitor**. Choose **Unpair** on the PC or **Unpair PC** on the Mac to revoke access, even when the other computer is offline.
 
-One Windows or Linux computer can share input alongside four extra displays. This connection uses an encrypted WebSocket and sends no video, clipboard or files. It requires neither a virtual display nor Screen Recording access. See the [setup and controls](VIEWER.md#share-mouse-and-keyboard) for dependencies and key mapping.
+**Use several PCs.** Pair each Windows or Linux computer the same way. On the Mac, choose **Pair another** to see the pairing code again. Connected PCs each need their own position: right, left, above, below or **Shortcut only**. Only one receives input at a time, so return to the Mac before crossing to another. From the Mac, **Ctrl + Option + Space** opens the **Shortcut only** PC if one is connected, or the last PC you used.
+
+Input sharing works alongside four extra displays. Each connection uses an encrypted WebSocket and sends no video, clipboard or files. It requires neither a virtual display nor Screen Recording access. See the [setup and controls](VIEWER.md#share-mouse-and-keyboard) for dependencies and key mapping.
 
 ## Host setup
 

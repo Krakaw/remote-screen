@@ -52,11 +52,9 @@ type host struct {
 	reset        time.Time
 	next         int
 	sessions     map[int]*session
-	sharing      *inputSession
-	inputPeer    *input.HostPair
-	inputBlocked bool
-	peerID       int
-	inputError   string
+	sharing      []*inputSession
+	inputPeers   []*inputPeer
+	inputError   string // from a session with no saved pairing
 	captureInput input.Source
 }
 
@@ -66,9 +64,10 @@ func newHost(cfg settings, source captureFunc) *host {
 
 type status struct {
 	settings
-	Code     string
-	Displays []display
-	Input    input.Status
+	Code       string
+	Displays   []display
+	Inputs     []input.Status
+	InputError string
 }
 
 func (h *host) status() status {
@@ -76,17 +75,7 @@ func (h *host) status() status {
 	defer h.mu.Unlock()
 	cfg := h.cfg
 	cfg.Name = identity.Name()
-	data := status{settings: cfg, Code: h.code, Displays: []display{}, Input: input.Status{Error: h.inputError}}
-	if p := h.inputPeer; p != nil {
-		data.Input = input.Status{ID: h.peerID, Name: p.Name, IP: p.IP, Side: p.Side, Paired: true, Offline: true, Error: h.inputError}
-	}
-	if h.sharing != nil {
-		data.Input = h.sharing.Status
-		data.Input.Error = h.inputError
-		if !data.Input.Pending {
-			data.Input.Check = ""
-		}
-	}
+	data := status{settings: cfg, Code: h.code, Displays: []display{}, Inputs: h.inputStatus(), InputError: h.inputError}
 	for slot := 1; slot <= maxDisplays; slot++ {
 		for _, s := range h.sessions {
 			if s.Slot == slot {
@@ -152,8 +141,8 @@ func (h *host) join(req request, ip string,
 func (h *host) shutdown() {
 	h.mu.Lock()
 	h.closed = true
-	if h.sharing != nil {
-		h.sharing.stop()
+	for _, s := range h.sharing {
+		s.stop()
 	}
 	for _, s := range h.sessions {
 		s.stop()

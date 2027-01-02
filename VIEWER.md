@@ -52,6 +52,7 @@ Both windows indicate which computer receives input. The Mac menu bar also shows
 With both apps updated, the computers remember each other. Open the apps again after quitting, or let them reconnect after network interruptions, sleep or a screen lock. Each connection starts with control on the Mac. No new setup code, certificate comparison or six-digit check is needed for that pairing. Older versions can share for one session and require approval again.
 
 - **Pause sharing** on the PC releases input while keeping the pairing. Adjust the position or key mapping, then choose **Resume sharing**. To use the PC as a display, choose **Extra monitor**. On the Mac, **Stop hosting** ends the current session and keeps the pairing.
+- To add another PC, choose **Pair another** on the Mac for the code and pair from that PC. Give each connected PC a different position. Two paired PCs can share a position if you use them at different times. The second one waits until the first disconnects.
 - **Unpair** on the PC or **Unpair PC** on the Mac removes authorization. Pair again to share with that computer. If a device is offline, the other end learns about the removal on the next contact.
 - If Linux revokes desktop access, choose **Resume sharing** and approve the system prompt. Some Wayland desktops may ask for permission each session. If the Mac’s identity changes, verify why before unpairing and pairing again.
 

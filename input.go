@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -18,19 +19,86 @@ type inputSession struct {
 	decision chan bool
 	stop     context.CancelFunc
 	key      []byte
-	revoked  bool // guarded by h.mu
+	peer     *inputPeer // nil unless paired
+	revoked  bool       // guarded by h.mu
+}
+
+// inputPeer is a saved PC, connected or not. Guarded by h.mu.
+type inputPeer struct {
+	input.HostPair
+	id      int
+	err     string
+	blocked bool
+}
+
+func (h *host) loadInputPeers() error {
+	pairs, err := input.LoadHostPairs()
+	for _, p := range pairs {
+		h.next++
+		h.inputPeers = append(h.inputPeers, &inputPeer{HostPair: p, id: h.next})
+	}
+	return err
+}
+
+func saveInputPeers(peers []*inputPeer) error {
+	pairs := make([]input.HostPair, len(peers))
+	for i, p := range peers {
+		pairs[i] = p.HostPair
+	}
+	return input.SaveHostPairs(pairs)
+}
+
+// Caller holds h.mu. Saved PCs keep their place, so a new request appears
+// last and never moves another PC's controls.
+func (h *host) inputStatus() []input.Status {
+	list := []input.Status{}
+	for _, p := range h.inputPeers {
+		s := input.Status{ID: p.id, Name: p.Name, IP: p.IP, Side: p.Side, Paired: true, Offline: true}
+		for _, live := range h.sharing {
+			if live.peer == p {
+				s = live.Status
+			}
+		}
+		s.Error = p.err
+		list = append(list, s)
+	}
+	for _, live := range h.sharing {
+		if live.peer == nil {
+			s := live.Status
+			if !s.Pending {
+				s.Check = ""
+			}
+			list = append(list, s)
+		}
+	}
+	return list
+}
+
+// Caller holds h.mu.
+func (h *host) peerWithKey(key []byte) *inputPeer {
+	for _, p := range h.inputPeers {
+		if bytes.Equal(p.PublicKey, key) {
+			return p
+		}
+	}
+	return nil
 }
 
 // The only callers are the loopback dashboard and the in-process host UI.
 // A stale approval must never authorize a subsequent request.
 func (h *host) controlInput(id int, approve bool) bool {
-	if !approve && h.inputPeer != nil && h.peerID == id {
-		return h.forgetInput() == nil
+	if !approve {
+		for _, p := range h.inputPeers {
+			if p.id == id {
+				return h.forgetInput(p) == nil
+			}
+		}
 	}
-	s := h.sharing
-	if s == nil || s.ID != id {
+	i := slices.IndexFunc(h.sharing, func(s *inputSession) bool { return s.ID == id })
+	if i < 0 {
 		return false
 	}
+	s := h.sharing[i]
 	if s.Pending {
 		s.Pending = false
 		s.decision <- approve
@@ -52,38 +120,41 @@ var errUnpaired = errors.New("This input pairing has ended.")
 
 // Caller holds h.mu. Fail closed on a storage error and keep the control
 // available so the user can retry revocation.
-func (h *host) forgetInput() error {
-	if err := input.ForgetHostPair(); err != nil {
-		h.inputBlocked = true
-		h.inputError = "Could not remove the saved pairing. Check file permissions and try again."
-		if h.sharing != nil {
-			h.sharing.stop()
+func (h *host) forgetInput(p *inputPeer) error {
+	rest := slices.DeleteFunc(slices.Clone(h.inputPeers), func(other *inputPeer) bool { return other == p })
+	err := saveInputPeers(rest)
+	if err != nil {
+		p.blocked = true
+		p.err = "Could not remove the saved pairing. Check file permissions and try again."
+		err = errors.New(p.err)
+	} else {
+		h.inputPeers = rest
+	}
+	for _, s := range h.sharing {
+		if s.peer == p {
+			s.revoked = err == nil
+			s.stop()
 		}
-		return errors.New(h.inputError)
 	}
-	h.inputPeer, h.peerID, h.inputError, h.inputBlocked = nil, 0, "", false
-	if s := h.sharing; s != nil {
-		s.revoked = true
-		s.stop()
-	}
-	return nil
+	return err
 }
 
 func (h *host) rememberInput(ctx context.Context, s *inputSession) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if ctx.Err() != nil || h.closed || h.sharing != s || h.inputPeer != nil {
+	if ctx.Err() != nil || h.closed || !slices.Contains(h.sharing, s) || h.peerWithKey(s.key) != nil {
 		return input.ErrProtocol
 	}
-	p := &input.HostPair{PublicKey: s.key, IP: s.IP, Side: s.Side, Name: s.Name}
-	if err := p.Save(); err != nil {
+	p := &inputPeer{HostPair: input.HostPair{PublicKey: s.key, IP: s.IP, Side: s.Side, Name: s.Name}, id: h.next + 1}
+	peers := append(slices.Clone(h.inputPeers), p)
+	if err := saveInputPeers(peers); err != nil {
 		h.inputError = "Could not save the input pairing on the Mac."
 		return errors.New(h.inputError)
 	}
 	// Give a saved pair its own stable ID. A late decline for the pending
 	// request cannot revoke it, and a reconnect cannot invalidate Unpair.
 	h.next++
-	h.inputPeer, h.peerID, s.ID, s.Paired = p, h.next, h.next, true
+	h.inputPeers, s.peer, s.ID, s.Paired = peers, p, p.id, true
 	s.Check, s.Remember = "", false
 	return nil
 }
@@ -95,46 +166,48 @@ func (h *host) requestInput(req input.Request, ip string, stop context.CancelFun
 		return nil, input.ErrProtocol
 	}
 	resume := req.Action == input.Resume
+	var peer *inputPeer
 	if resume || req.Action == input.Unpair {
-		if req.Code != "" || h.inputPeer == nil || !bytes.Equal(req.PublicKey, h.inputPeer.PublicKey) {
+		peer = h.peerWithKey(req.PublicKey)
+		if req.Code != "" || peer == nil {
 			return nil, errUnpaired
 		}
 		if req.Action == input.Unpair {
-			return nil, h.forgetInput()
+			return nil, h.forgetInput(peer)
 		}
-		if h.inputBlocked {
-			return nil, errors.New(h.inputError)
+		if peer.blocked {
+			return nil, errors.New(peer.err)
 		}
-	} else {
-		if err := h.checkCode(req.Code); err != nil {
-			return nil, err
-		}
-		if h.inputPeer != nil {
-			return nil, errors.New("This Mac is paired. Unpair the previous viewer on the Mac first.")
+	} else if err := h.checkCode(req.Code); err != nil {
+		return nil, err
+	}
+	for _, s := range h.sharing {
+		switch {
+		case resume && s.peer == peer:
+			return nil, errors.New("This PC’s previous connection is still closing.")
+		case s.Side == req.Side:
+			return nil, errors.New("Another PC is already using this position. Choose a different one.")
+		case s.Pending && !resume:
+			return nil, errors.New("Another PC is already waiting for approval on the Mac.")
 		}
 	}
-	if h.sharing != nil {
-		return nil, errors.New("Another computer is already sharing or waiting for input.")
-	}
-	id, name := h.peerID, identity.Valid(req.Name)
-	if !resume {
-		h.next++
-		id = h.next
-	}
+	name := identity.Valid(req.Name)
 	s := &inputSession{
-		Status:   input.Status{ID: id, Name: name, IP: ip, Side: req.Side, Pending: !resume, Remember: req.Action == input.Pair, Paired: resume},
-		decision: make(chan bool, 1), stop: stop, key: req.PublicKey,
+		Status:   input.Status{Name: name, IP: ip, Side: req.Side, Pending: !resume, Remember: req.Action == input.Pair, Paired: resume},
+		decision: make(chan bool, 1), stop: stop, key: req.PublicKey, peer: peer,
 	}
 	if resume {
 		if name != "" {
-			h.inputPeer.Name = name
+			peer.Name = name
 		}
-		s.Name = h.inputPeer.Name
-		h.inputPeer.IP, h.inputPeer.Side = ip, req.Side
+		peer.IP, peer.Side, peer.err = ip, req.Side, ""
+		s.ID, s.Name = peer.id, peer.Name
 	} else {
-		s.Check = freshCode()[:6]
+		h.next++
+		s.ID, s.Check = h.next, freshCode()[:6]
+		h.inputError = ""
 	}
-	h.sharing, h.inputError = s, ""
+	h.sharing = append(h.sharing, s)
 	h.wg.Add(1)
 	return s, nil
 }
@@ -176,7 +249,7 @@ func (h *host) shareInput(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		defer func() {
 			h.mu.Lock()
-			h.sharing = nil
+			h.sharing = slices.DeleteFunc(h.sharing, func(other *inputSession) bool { return other == s })
 			h.mu.Unlock()
 			h.wg.Done()
 		}()
@@ -279,7 +352,11 @@ func (h *host) runInput(ctx context.Context, cancel context.CancelFunc, c *webso
 		case <-done:
 			if sourceErr != nil && ctx.Err() == nil {
 				h.mu.Lock()
-				h.inputError = sourceErr.Error()
+				if s.peer != nil {
+					s.peer.err = sourceErr.Error()
+				} else {
+					h.inputError = sourceErr.Error()
+				}
 				h.mu.Unlock()
 				input.Write(c, input.Event{Type: input.Failure, Text: sourceErr.Error()})
 			}

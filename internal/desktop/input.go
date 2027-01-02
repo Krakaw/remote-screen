@@ -34,15 +34,16 @@ func (p *painter) inputOptions(x, y, w int) {
 	p.button("inputOption", x+155, y-27, w-155, 41, "Share mouse and keyboard", b, bgB)
 }
 
-func (p *painter) inputFocus(x, y, w int, state input.Status) {
-	label, fg, bg := "Controlling the Mac", ink, paper
+func (p *painter) inputFocus(x, y, w int, state input.Status, elsewhere string) {
+	label, fg, bg := elsewhere, ink, paper
 	if state.Remote {
 		label, fg, bg = "Controlling the PC", 0x1d654b, 0xe5f4ec
 	}
 	p.box(x, y, w, 62, 10, bg)
-	p.text(x+17, y+38, -19, fg, label)
-	label = sideName(state.Side)
-	p.text(x+w-17-p.measure(14, label), y+37, 14, fg, label)
+	side := sideName(state.Side)
+	sideWidth := p.measure(14, side)
+	p.text(x+17, y+38, -19, fg, p.clip(label, -19, w-44-sideWidth))
+	p.text(x+w-17-sideWidth, y+37, 14, fg, side)
 	help := map[string]string{
 		input.Right:    "Push through the Mac’s right edge to enter the PC.",
 		input.Left:     "Push through the Mac’s left edge to enter the PC.",
@@ -84,7 +85,7 @@ func (p *painter) viewerInput(x, y, w int) {
 		}
 	case s.Ready:
 		title, action = "Sharing mouse and keyboard", "Stop sharing"
-		p.inputFocus(x, y+81, w, s)
+		p.inputFocus(x, y+81, w, s, "Controlling the Mac")
 		p.text(x, y+241, 14, muted, "Minimize this window to use your own apps.")
 	case s.Side != "":
 		title = "Allow input on this PC"
@@ -101,8 +102,27 @@ func (p *painter) viewerInput(x, y, w int) {
 	}
 }
 
-func (p *painter) hostInput(x, y, w int) {
-	s := p.info.Input
+// shownInput is the PC on the host screen, or nil for the pairing code. A
+// request comes first. The newest PC stands in for one that has gone.
+func (a *app) shownInput() *input.Status {
+	list := a.info.Inputs
+	var shown *input.Status
+	for i := range list {
+		if list[i].Pending {
+			return &list[i]
+		}
+		if shown == nil || shown.ID != a.inputID {
+			shown = &list[i]
+		}
+	}
+	if a.showCode {
+		return nil
+	}
+	return shown
+}
+
+func (p *painter) hostInput(x, y, w int, s input.Status) {
+	p.inputID, p.showCode = s.ID, false
 	name := cmp.Or(s.Name, "this PC")
 	title := "Sharing with " + name
 	if s.Pending {
@@ -114,7 +134,14 @@ func (p *painter) hostInput(x, y, w int) {
 		title = "Paired with " + name
 	}
 	p.text(x, y+11, -23, ink, p.clip(title, -23, w))
-	p.text(x, y+49, 15, muted, p.clip(s.IP+" · "+sideName(s.Side), 15, w))
+	p.text(x, y+49, 15, muted, p.clip(s.IP+" · "+sideName(s.Side), 15, w-130))
+	if !s.Pending {
+		next := "Next PC  ›"
+		if s.ID == p.info.Inputs[len(p.info.Inputs)-1].ID {
+			next = "Pair another  ›"
+		}
+		p.button("nextInput", x+w-122, y+28, 122, 31, next, ink, paper)
+	}
 	if s.Pending {
 		if s.Remember {
 			p.text(x, y+83, 14, ink, "Allow input on this PC when you switch. It will")
@@ -138,7 +165,13 @@ func (p *painter) hostInput(x, y, w int) {
 			p.messageText(x, y+174, w, s.Error)
 		}
 	} else if s.Ready {
-		p.inputFocus(x, y+80, w, s)
+		elsewhere := "Controlling the Mac"
+		for _, other := range p.info.Inputs {
+			if other.Remote {
+				elsewhere = "Controlling " + cmp.Or(other.Name, other.IP)
+			}
+		}
+		p.inputFocus(x, y+80, w, s, elsewhere)
 	} else {
 		p.text(x, y+113, 15, ink, "Waiting for input permissions…")
 		p.text(x, y+145, 14, muted, "Allow remote interaction on the PC and Accessibility")
@@ -149,7 +182,8 @@ func (p *painter) hostInput(x, y, w int) {
 		if s.Paired {
 			label = "Unpair PC"
 		}
-		p.button("stopInput", x, y+226, w, 43, label, white, orange)
+		// Keep clear of the approve button. A request can replace this screen mid-click.
+		p.button("stopInput", x, y+226, 106, 43, label, white, orange)
 	}
 	p.button("dashboard", x, y+280, 202, 43, "Open dashboard", ink, paper)
 	p.button("stopHost", x+214, y+280, w-214, 43, "Stop hosting", ink, paper)

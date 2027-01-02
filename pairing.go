@@ -76,8 +76,10 @@ func (h *host) rotate() error {
 		}
 	}
 	h.code = code
-	if h.sharing != nil && !h.sharing.Paired {
-		h.sharing.stop()
+	for _, s := range h.sharing {
+		if !s.Paired {
+			s.stop()
+		}
 	}
 	h.failures = 0
 	return nil

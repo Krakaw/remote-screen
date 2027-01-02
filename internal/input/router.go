@@ -2,6 +2,8 @@ package input
 
 import (
 	"image"
+	"slices"
+	"sync"
 	"time"
 )
 
@@ -25,9 +27,74 @@ var macKeys = [128]int{
 	0, 0, 110, 102, 104, 111, 62, 107, 60, 109, 59, 105, 106, 108, 103, 0,
 }
 
+// Every connected PC has its own event tap and thread, and each tap sees the
+// same events. Focus lets only one of them take the Mac's input at a time.
+type focus struct {
+	mu      sync.Mutex
+	owner   *router
+	routers []*router // most recently used first
+}
+
+func (f *focus) add(r *router) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.routers = append(f.routers, r)
+}
+
+func (f *focus) drop(r *router) {
+	f.release(r)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.routers = slices.DeleteFunc(f.routers, func(other *router) bool { return other == r })
+}
+
+func (f *focus) claim(r *router) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.owner != nil {
+		return false
+	}
+	f.owner = r
+	if i := slices.Index(f.routers, r); i > 0 {
+		f.routers = slices.Insert(slices.Delete(f.routers, i, i+1), 0, r)
+	}
+	return true
+}
+
+func (f *focus) release(r *router) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.owner == r {
+		f.owner = nil
+	}
+}
+
+func (f *focus) free() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.owner == nil
+}
+
+// The shortcut always returns to the Mac first. From the Mac it opens the
+// PC that no edge can reach, or else the last one used.
+func (f *focus) shortcut(r *router) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.owner != nil {
+		return f.owner == r
+	}
+	for _, other := range f.routers {
+		if other.side == Shortcut {
+			return other == r
+		}
+	}
+	return len(f.routers) > 0 && f.routers[0] == r
+}
+
 // The event-tap thread owns all cursor and switch state. A remote peer
 // can specify its workspace dimensions, never the position of the Mac cursor.
 type router struct {
+	focus          *focus
 	side           string
 	displays       []image.Rectangle
 	screen         Screen
@@ -62,6 +129,9 @@ func (r *router) press(code int, down bool) {
 }
 
 func (r *router) enter() {
+	if !r.focus.claim(r) {
+		return
+	}
 	r.remote, r.held, r.push = true, make(map[int]bool), time.Time{}
 	r.emit(Event{Type: Enter})
 	if r.screen.Width != 0 {
@@ -72,9 +142,13 @@ func (r *router) enter() {
 func (r *router) leave() {
 	r.remote, r.held, r.push = false, nil, time.Time{}
 	r.emit(Event{Type: Leave})
+	r.focus.release(r)
 }
 
 func (r *router) toggle(at image.Point) {
+	if !r.focus.shortcut(r) {
+		return
+	}
 	if r.remote {
 		r.leave()
 		return
@@ -153,7 +227,7 @@ func (r *router) motion(pos, delta image.Point, free bool, now time.Time) {
 	}
 	if !r.remote {
 		b := r.edge(p)
-		if !r.pushing(now, free && dx > 0 && !b.Empty()) {
+		if !r.pushing(now, free && dx > 0 && !b.Empty() && r.focus.free()) {
 			return
 		}
 		r.from = b

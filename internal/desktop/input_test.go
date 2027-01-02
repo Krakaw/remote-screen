@@ -98,10 +98,11 @@ func TestInputControls(t *testing.T) {
 	a.info = HostInfo{Addresses: []string{"https://127.0.0.1"}, Code: "11223344"}
 	check()
 	previous := a.boxes
-	a.info.Input = input.Status{ID: 25, IP: "192.168.2.12", Pending: true, Check: "001122", Side: input.Right}
+	a.info.Inputs = []input.Status{{ID: 25, IP: "192.168.2.12", Pending: true, Check: "001122", Side: input.Right}}
 	check()
+	approve := a.boxes["approveInput"]
 	for _, b := range previous {
-		if b.Overlaps(a.boxes["approveInput"]) {
+		if b.Overlaps(approve) {
 			t.Fatal("approval overlaps an existing action")
 		}
 	}
@@ -109,13 +110,50 @@ func TestInputControls(t *testing.T) {
 	if h.id != 25 || !h.allow {
 		t.Fatal("wrong local approval")
 	}
-	a.info.Input.Pending = false
-	a.info.Input.Ready = true
-	h.Input = a.info.Input
+	a.info.Inputs = []input.Status{{ID: 25, Ready: true, Side: input.Right}}
+	h.Inputs = a.info.Inputs
 	check()
 	click("stopInput")
 	if h.id != 25 || h.allow {
 		t.Fatal("cannot stop")
+	}
+
+	// Page through two PCs and back to the code needed to pair another.
+	a.info.Inputs = []input.Status{
+		{ID: 31, Name: "left-pc", Side: input.Left, Paired: true, Ready: true, Remote: true},
+		{ID: 32, Name: "right-pc", Side: input.Right, Paired: true, Ready: true},
+	}
+	check()
+	for _, want := range []int{32, 0, 31, 32} {
+		if s := a.shownInput(); want == 0 && s != nil || want != 0 && (s == nil || s.ID != want) {
+			t.Fatal("wrong screen", want, s)
+		}
+		for name, b := range a.boxes {
+			if b.Overlaps(approve) {
+				t.Fatal("a new request could be approved by a click on", name)
+			}
+		}
+		click("nextInput")
+		check()
+	}
+	if a.shownInput() != nil {
+		t.Fatal("no way back to the pairing code")
+	}
+	a.info.Inputs = append(a.info.Inputs, input.Status{ID: 33, Pending: true, Check: "001122", Side: input.Above})
+	check()
+	if a.inputID != 33 || a.boxes["approveInput"].Empty() {
+		t.Fatal("request hidden behind a paired PC")
+	}
+	a.info.Inputs = a.info.Inputs[:2]
+	check()
+	click("nextInput")
+	click("nextInput")
+	a.paint()
+	a.info.Inputs = a.info.Inputs[1:] // the PC on screen leaves before the click
+	b := a.boxes["stopInput"]
+	a.handle(platform.Event{Kind: "click", X: b.Min.X + 5, Y: b.Min.Y + 5})
+	if h.id != 31 || h.allow {
+		t.Fatal("unpaired a PC that was not on screen", h.id)
 	}
 	click("stopHost")
 	if a.phase != confirmStop {

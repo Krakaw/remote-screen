@@ -106,6 +106,16 @@ int main(void) {
     assert(!tap.active && !tap.detached && CGPointEqualToPoint(position, home));
     assert(hides == shows && detaches == attaches);
 
+    // The shortcut can be for another PC. Its tap needs both halves of Space.
+    tap = (RSTap){0};
+    action = RSPass;
+    CGEventRef space = CGEventCreateKeyboardEvent(NULL, kVK_Space, true);
+    CGEventSetFlags(space, kCGEventFlagMaskControl | kCGEventFlagMaskAlternate);
+    assert(route(NULL, kCGEventKeyDown, space, &tap) == space);
+    assert(!tap.shortcut && !tap.localModifiers && !tap.active);
+    assert(route(NULL, kCGEventKeyUp, space, &tap) == space && !tap.keysDown);
+    CFRelease(space);
+
     for (int i = 0; i < 3; i++) {
         tap = (RSTap){0};
         move(&tap, kCGEventMouseMoved, start, RSEnter);
