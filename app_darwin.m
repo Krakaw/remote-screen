@@ -92,10 +92,10 @@ void stopApp(void) {
     int state = hostInputState(self.host);
     if (state == self.inputState) return;
     self.inputState = state;
-    NSArray *titles = @[@"", @" Review", @" …", @" Mac", @" Linux", @" Paired"];
+    NSArray *titles = @[@"", @" Review", @" …", @" Mac", @" PC", @" Paired"];
     self.item.button.title = titles[state];
     self.item.button.toolTip = state == 1 ? @"Review the input request in the dashboard" :
-        state == 5 ? @"Waiting for the paired Linux viewer" :
+        state == 5 ? @"Waiting for the paired PC" :
         state > 2 ? @"Ctrl + Option + Space to switch computers" : @"Remote Screen";
 }
 

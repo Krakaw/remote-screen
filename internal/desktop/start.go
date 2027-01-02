@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -38,7 +37,7 @@ func Run(ctx context.Context, args []string, chooseRole bool, start StartHost) e
 		flags.BoolVar(&o.startMinimized, MinimizedArg[1:], false, "start the desktop app minimized")
 	}
 	flags.StringVar(&o.host, "host", "", "host address (paste complete pairing links only into the window)")
-	if runtime.GOOS == "linux" {
+	if input.CanReceive {
 		flags.StringVar(&o.side, "input", "", "preselect Mac input sharing (right, left, above, below or shortcut)")
 	}
 	flags.StringVar(&o.pin, "fingerprint", "", "verified SHA-256 of the host certificate")

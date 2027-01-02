@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"remote-screen/internal/identity"
 	"remote-screen/internal/input"
 	"remote-screen/internal/viewer"
 )
@@ -91,6 +92,10 @@ func enroll(t *testing.T, h *host, e viewer.Endpoint) (context.CancelFunc, <-cha
 			if s.Ready {
 				if !s.Paired || s.Remote || s.Check != "" {
 					t.Fatal("bad newly paired state")
+				}
+				name := identity.Name()
+				if p, _ := viewer.LoadInputPair(); name == "" || s.Name != name || p == nil || p.Name != name || h.status().Input.Name != name {
+					t.Fatal("pairing did not exchange names")
 				}
 				return cancel, done, states
 			}

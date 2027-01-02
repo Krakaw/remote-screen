@@ -47,7 +47,7 @@ h2{display:flex;align-items:center;gap:12px;font-size:21px;letter-spacing:-.65px
 #inputCheck{display:block;margin-top:8px}
 #approveInput{color:white;background:var(--accent);border-color:var(--accent)}
 #approveInput:hover{background:#ac3818}
-#linuxInput{font-size:14px;margin-top:18px}
+#pcInput{font-size:14px;margin-top:18px}
 strong{font-weight:600;font-size:15px}
 .row p,details,#platform{font-size:14px}
 #platform{margin:22px 0 6px}

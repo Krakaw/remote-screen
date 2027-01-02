@@ -1,6 +1,11 @@
 package desktop
 
-import "remote-screen/internal/input"
+import (
+	"cmp"
+
+	"remote-screen/internal/identity"
+	"remote-screen/internal/input"
+)
 
 var inputSides = []string{input.Right, input.Below, input.Left, input.Above, input.Shortcut}
 
@@ -32,17 +37,17 @@ func (p *painter) inputOptions(x, y, w int) {
 func (p *painter) inputFocus(x, y, w int, state input.Status) {
 	label, fg, bg := "Controlling the Mac", ink, paper
 	if state.Remote {
-		label, fg, bg = "Controlling Linux", 0x1d654b, 0xe5f4ec
+		label, fg, bg = "Controlling the PC", 0x1d654b, 0xe5f4ec
 	}
 	p.box(x, y, w, 62, 10, bg)
 	p.text(x+17, y+38, -19, fg, label)
 	label = sideName(state.Side)
 	p.text(x+w-17-p.measure(14, label), y+37, 14, fg, label)
 	help := map[string]string{
-		input.Right:    "Push through the Mac’s right edge to enter Linux.",
-		input.Left:     "Push through the Mac’s left edge to enter Linux.",
-		input.Above:    "Push through the Mac’s top edge to enter Linux.",
-		input.Below:    "Push through the Mac’s bottom edge to enter Linux.",
+		input.Right:    "Push through the Mac’s right edge to enter the PC.",
+		input.Left:     "Push through the Mac’s left edge to enter the PC.",
+		input.Above:    "Push through the Mac’s top edge to enter the PC.",
+		input.Below:    "Push through the Mac’s bottom edge to enter the PC.",
 		input.Shortcut: "Edge switching is off for this connection.",
 	}[state.Side]
 	if state.Remote && state.Side != input.Shortcut {
@@ -82,12 +87,12 @@ func (p *painter) viewerInput(x, y, w int) {
 		p.inputFocus(x, y+81, w, s)
 		p.text(x, y+241, 14, muted, "Minimize this window to use your own apps.")
 	case s.Side != "":
-		title = "Allow input on Linux"
+		title = "Allow input on this PC"
 		p.text(x, y+101, 15, ink, "If prompted, allow remote interaction with both")
 		p.text(x, y+124, 15, ink, "the pointer and keyboard.")
 	}
 	p.text(x, y+11, -23, ink, title)
-	p.text(x, y+48, 15, muted, p.clip(p.conn.Host, 15, w))
+	p.text(x, y+48, 15, muted, p.clip(identity.Label(s.Name, p.conn.Host), 15, w))
 	if s.Paired {
 		p.button("unpair", x, y+279, 112, 46, "Unpair", ink, paper)
 		p.button("cancel", x+124, y+279, w-124, 46, "Pause sharing", white, orange)
@@ -98,24 +103,25 @@ func (p *painter) viewerInput(x, y, w int) {
 
 func (p *painter) hostInput(x, y, w int) {
 	s := p.info.Input
-	title := "Sharing mouse and keyboard"
+	name := cmp.Or(s.Name, "this PC")
+	title := "Sharing with " + name
 	if s.Pending {
-		title = "Share with Linux?"
+		title = "Share with " + name + "?"
 		if s.Remember {
-			title = "Pair with Linux?"
+			title = "Pair with " + name + "?"
 		}
 	} else if s.Offline {
-		title = "Paired with Linux"
+		title = "Paired with " + name
 	}
-	p.text(x, y+11, -23, ink, title)
-	p.text(x, y+49, 15, muted, s.IP+"   ·   "+sideName(s.Side))
+	p.text(x, y+11, -23, ink, p.clip(title, -23, w))
+	p.text(x, y+49, 15, muted, p.clip(s.IP+" · "+sideName(s.Side), 15, w))
 	if s.Pending {
 		if s.Remember {
 			p.text(x, y+83, 14, ink, "Allow input on this PC when you switch. It will")
 			p.text(x, y+104, 14, ink, "reconnect automatically until either side unpairs.")
 		} else {
-			p.text(x, y+83, 14, ink, "When you switch, Linux receives your keystrokes")
-			p.text(x, y+104, 14, ink, "and clicks. Check this number on Linux first.")
+			p.text(x, y+83, 14, ink, "When you switch, the PC receives your keystrokes")
+			p.text(x, y+104, 14, ink, "and clicks. Check this number on the PC first.")
 		}
 		p.box(x, y+121, w, 59, 10, paper)
 		p.text(x+(w-p.measure(-30, s.Check))/2, y+160, -30, ink, s.Check)
@@ -126,7 +132,7 @@ func (p *painter) hostInput(x, y, w int) {
 		}
 		p.button("approveInput", x+118, y+198, w-118, 46, label, white, orange)
 	} else if s.Offline {
-		p.text(x, y+104, -17, ink, "Waiting for the Linux viewer")
+		p.text(x, y+104, -17, ink, "Waiting for the PC")
 		p.text(x, y+132, 14, ink, "It can reconnect without another code.")
 		if s.Error != "" {
 			p.messageText(x, y+174, w, s.Error)
@@ -135,13 +141,13 @@ func (p *painter) hostInput(x, y, w int) {
 		p.inputFocus(x, y+80, w, s)
 	} else {
 		p.text(x, y+113, 15, ink, "Waiting for input permissions…")
-		p.text(x, y+145, 14, muted, "Allow remote interaction on Linux and Accessibility")
+		p.text(x, y+145, 14, muted, "Allow remote interaction on the PC and Accessibility")
 		p.text(x, y+165, 14, muted, "on the Mac if prompted.")
 	}
 	if !s.Pending {
 		label := "Stop sharing"
 		if s.Paired {
-			label = "Unpair Linux viewer"
+			label = "Unpair PC"
 		}
 		p.button("stopInput", x, y+226, w, 43, label, white, orange)
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"remote-screen/internal/identity"
 	"remote-screen/internal/input"
 	"remote-screen/internal/protocol"
 )
@@ -26,7 +27,7 @@ var modes = protocol.Modes
 
 type display struct {
 	ID, Slot int
-	IP       string
+	Name, IP string
 	mode
 	Live, Retina bool
 	Encoder      string
@@ -73,9 +74,11 @@ type status struct {
 func (h *host) status() status {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	data := status{settings: h.cfg, Code: h.code, Displays: []display{}, Input: input.Status{Error: h.inputError}}
+	cfg := h.cfg
+	cfg.Name = identity.Name()
+	data := status{settings: cfg, Code: h.code, Displays: []display{}, Input: input.Status{Error: h.inputError}}
 	if p := h.inputPeer; p != nil {
-		data.Input = input.Status{ID: h.peerID, IP: p.IP, Side: p.Side, Paired: true, Offline: true, Error: h.inputError}
+		data.Input = input.Status{ID: h.peerID, Name: p.Name, IP: p.IP, Side: p.Side, Paired: true, Offline: true, Error: h.inputError}
 	}
 	if h.sharing != nil {
 		data.Input = h.sharing.Status
@@ -138,7 +141,7 @@ func (h *host) join(req request, ip string,
 			continue
 		}
 		h.next++
-		s := &session{display: display{ID: h.next, Slot: i, IP: ip, mode: req.Mode, Retina: req.Retina && req.Width >= 2560}, regions: req.Regions, hevc: req.HEVC && h.cfg.HEVC, stop: stop}
+		s := &session{display: display{ID: h.next, Slot: i, Name: identity.Valid(req.Name), IP: ip, mode: req.Mode, Retina: req.Retina && req.Width >= 2560}, regions: req.Regions, hevc: req.HEVC && h.cfg.HEVC, stop: stop}
 		h.sessions[s.ID] = s
 		h.wg.Add(1)
 		return s, nil
@@ -197,7 +200,7 @@ func (h *host) stream(w http.ResponseWriter, r *http.Request) {
 			h.mu.Unlock()
 			h.wg.Done()
 		}()
-		log.Printf("Display %d connected from %s", s.Slot, ip)
+		log.Printf("Display %d connected from %s", s.Slot, identity.Label(s.Name, ip))
 		err = h.run(ctx, cancel, c, s, r.Context().Value(http.LocalAddrContextKey).(net.Addr).(*net.TCPAddr).IP)
 		log.Printf("Display %d disconnected", s.Slot)
 	}

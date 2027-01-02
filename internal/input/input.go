@@ -5,6 +5,7 @@ package input
 import (
 	"context"
 	"errors"
+	"runtime"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -24,11 +25,15 @@ const (
 type Request struct {
 	Code        string `json:",omitempty"`
 	Side        string
+	Name        string `json:",omitempty"`
 	Action      string `json:",omitempty"`
 	PublicKey   []byte `json:",omitempty"`
 	Proof       []byte `json:",omitempty"`
-	SwapCommand bool   `json:"-"` // local Linux preference, never supplied by the host
+	SwapCommand bool   `json:"-"` // local viewer preference, never supplied by the host
 }
+
+// CanReceive reports whether this system has an input Device.
+const CanReceive = runtime.GOOS == "linux" || runtime.GOOS == "windows"
 
 func ValidSide(side string) bool {
 	switch side {
@@ -76,7 +81,7 @@ type Event struct {
 // Status is local UI state. The public capability endpoint exposes none of it.
 type Status struct {
 	ID                               int
-	IP, Side, Check, Error           string
+	Name, IP, Side, Check, Error     string
 	Pending, Ready, Remote, Relative bool
 	Remember, Paired, Offline        bool
 }
@@ -108,8 +113,8 @@ func Read(ctx context.Context, cancel context.CancelFunc, c *websocket.Conn) <-c
 	return ch
 }
 
-var ErrLocked = errors.New("Unlock the Linux desktop to resume sharing.")
-var ErrAccessEnded = errors.New("Linux ended input access. Resume sharing to request access again.")
+var ErrLocked = errors.New("Unlock this PC or answer its security prompt to resume sharing.")
+var ErrAccessEnded = errors.New("This PC ended input access. Resume sharing to request access again.")
 
 var ErrProtocol = errors.New("Unexpected input message. Update both desktop apps and reconnect.")
 
@@ -186,7 +191,7 @@ func (r *Receiver) Apply(e Event) error {
 		}
 	case Key, Button:
 		if e.Type == Key && r.SwapCommand {
-			// Swap both pairs so Super remains available for Linux shortcuts.
+			// Swap both pairs so Super or the Windows key stays available.
 			switch e.Code {
 			case 29:
 				e.Code = 125

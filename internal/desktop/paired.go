@@ -53,7 +53,7 @@ func (a *app) resumePair() {
 	p := a.savedInput
 	a.host, a.code, a.pin, a.status = "https://"+p.Address, "", "", ""
 	a.conn = viewer.Endpoint{Host: p.Address}
-	a.inputState = input.Status{Paired: true, Offline: true, Side: a.side, IP: p.Address}
+	a.inputState = input.Status{Paired: true, Offline: true, Side: a.side, Name: p.Name, IP: p.Address}
 	a.connect("")
 }
 

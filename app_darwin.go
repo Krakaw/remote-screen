@@ -21,6 +21,7 @@ import (
 	"unsafe"
 
 	"remote-screen/internal/desktop"
+	"remote-screen/internal/identity"
 )
 
 var bundledApp = C.isAppBundle() != 0
@@ -95,6 +96,17 @@ func runUI(ctx context.Context, h *runningHost, show bool) error {
 	C.runApp(C.uintptr_t(handle), url, open)
 	close(done)
 	return <-result
+}
+
+//export computerName
+func computerName() *C.char { return C.CString(identity.Name()) }
+
+//export setComputerName
+func setComputerName(name *C.char) C.int {
+	if identity.Set(C.GoString(name)) != nil {
+		return 0
+	}
+	return 1
 }
 
 //export hostDisplayCount

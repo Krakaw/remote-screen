@@ -19,7 +19,7 @@
 Keep your editor on the main screen and drag the documentation onto the laptop beside it. Remote Screen adds **up to four independent displays** to one desktop. Each can show different windows. You control all of them with the main computer’s mouse and keyboard.
 
 - **For an extra monitor, only the host needs the app.** Open the viewer address in a browser with WebRTC and H.264 support, or choose **Viewer** in the same desktop app.
-- **Use your Mac’s mouse and keyboard in Linux apps.** Choose [Share mouse and keyboard](#share-mouse-and-keyboard) in the Linux desktop viewer to keep using the Linux desktop.
+- **Use your Mac’s mouse and keyboard in Windows or Linux apps.** Choose [Share mouse and keyboard](#share-mouse-and-keyboard) in the desktop viewer to keep using that computer’s own desktop.
 - **The connection stays on your local network.** The host serves the viewer page and sends video directly over WebRTC. No account or relay server is required.
 - **Text sharpens as you work.** Live video handles motion. Lossless tiles restore fine detail in still areas, even while a video plays beside them.
 
@@ -49,18 +49,22 @@ Press **D** for stream statistics. Move the viewer’s mouse to show playback co
 
 To end a display session, disconnect the viewer or remove it from **Connected displays**. Closing the dashboard leaves the host running. Use **Stop hosting** in the app or **Ctrl+C** in the terminal to disconnect everyone.
 
+## Computer names
+
+Each computer shows others a name, which defaults to its hostname. Change it under **Settings…**, or clear it to use the hostname again. Names can contain letters, digits, dots, dashes and underscores. They appear beside the address in nearby hosts, pairing requests and **Connected displays**. Browsers cannot read the hostname, so they appear as, for example, **Windows-browser**. Anyone can choose any name, so keep comparing the numbers and fingerprints when you pair.
+
 ## Share mouse and keyboard
 
-Use an updated **Mac host** and **Linux desktop viewer**. Each computer keeps its own desktop. For example, you can type into a Linux terminal with your Mac keyboard. To drag a Mac window onto the Linux screen, choose **Extra monitor** instead.
+Use an updated **Mac host** and **Windows or Linux desktop viewer**. Each computer keeps its own desktop. For example, you can type into a terminal on the PC with your Mac keyboard. To drag a Mac window onto the PC’s screen, choose **Extra monitor** instead.
 
-1. On the Mac, choose **Host**. On Linux, choose **Viewer → Share mouse and keyboard**. Select the Linux screen’s position relative to the Mac, or choose **Shortcut only**.
+1. On the Mac, choose **Host**. On the PC, choose **Viewer → Share mouse and keyboard**. Select the PC screen’s position relative to the Mac, or choose **Shortcut only**.
 2. Select the Mac, enter its eight-digit pairing code and click **Pair and share**. Verify the Mac’s certificate fingerprint if prompted. Compare the six-digit number on both computers before clicking **Numbers match · Pair** on the Mac.
 3. On Wayland, allow remote interaction with both keyboard and pointer. On the Mac, allow **Accessibility** or **Device Control and Data Access** under **System Settings → Privacy & Security** if prompted. Input starts on the Mac.
 4. Push through the chosen edge or press **Ctrl + Option + Space** to switch computers. The shortcut works in both directions, including on Wayland desktops that only support relative motion.
 
-**Pair once.** Reopening the apps or restoring the network reconnects the same two computers without another code or number comparison. Choose **Pause sharing** on Linux to change settings or use **Extra monitor**. Choose **Unpair** on Linux or **Unpair Linux viewer** on the Mac to revoke access, even when the other computer is offline.
+**Pair once.** Reopening the apps or restoring the network reconnects the same two computers without another code or number comparison. Choose **Pause sharing** on the PC to change settings or use **Extra monitor**. Choose **Unpair** on the PC or **Unpair PC** on the Mac to revoke access, even when the other computer is offline.
 
-One Linux computer can share input alongside four extra displays. This connection uses an encrypted WebSocket and sends no video, clipboard or files. It requires neither a virtual display nor Screen Recording access. See the [Linux setup and controls](VIEWER.md#share-mouse-and-keyboard) for dependencies and key mapping.
+One Windows or Linux computer can share input alongside four extra displays. This connection uses an encrypted WebSocket and sends no video, clipboard or files. It requires neither a virtual display nor Screen Recording access. See the [setup and controls](VIEWER.md#share-mouse-and-keyboard) for dependencies and key mapping.
 
 ## Host setup
 
@@ -132,7 +136,7 @@ Open **Settings…** from the role picker, host, viewer setup or sharing window.
 
 - **Mac** — Open the installed app from Applications. Settings is also in the Remote Screen menu bar menu. If approval is required, choose **Open Login Items…**. Select **Keep a paired host in the menu bar at login** to resume hosting without opening the main window. Choose **Open Remote Screen** from the menu bar to bring it back.
 - **Linux** — Choose **Start minimized** to open in the taskbar. A paired Linux viewer reconnects automatically when the Mac becomes available. The app manages its own startup entry at `$XDG_CONFIG_HOME/autostart/com.krakaw.RemoteScreen.desktop` (normally under `~/.config`).
-- **Windows** — Choose **Start minimized** to minimize the desktop window at sign-in. The app registers its own entry for the current user. If Windows has disabled that entry, check **Settings → Apps → Startup**.
+- **Windows** — Choose **Start minimized** to minimize the desktop window at sign-in. The app registers its own entry for the current user. If Windows has disabled that entry, check **Settings → Apps → Startup**. A paired viewer reconnects automatically when the Mac becomes available.
 
 Without a saved input pairing, the app opens the role picker. Sign-in does not authorize a new computer or start a display stream. On Linux and Windows, keep the executable in a permanent folder. If you move it, turn start at login off before moving it and on again from the new location.
 
@@ -212,7 +216,7 @@ To bind the viewer page to one interface, pass `-listen 192.168.1.20:8484` with 
 ### Pairing and access
 
 - The dashboard listens separately on a random loopback port. Local users who can access it can manage displays and approve or stop input sharing. The host reuses its pairing code across restarts and role changes. Refreshing the code cancels pending requests and legacy input sessions. Paired computers and current display streams stay connected. To revoke a display viewer's access, refresh the code and disconnect that viewer. The default HTTPS certificate changes at restart. Ten incorrect attempts trigger a temporary lockout.
-- To revoke a paired input viewer, use **Unpair Linux viewer** on the Mac or **Unpair** on Linux. The Mac keeps its TLS key and the approved viewer’s public key. Linux stores its own key and the Mac’s public key fingerprint. Keep these files private. See [saved pairing and recovery](docs/input-sharing.md#connection-and-consent).
+- To revoke a paired input viewer, use **Unpair PC** on the Mac or **Unpair** on the PC. The Mac keeps its TLS key and the approved viewer’s public key. The PC stores its own key and the Mac’s public key fingerprint. Keep these files private. See [saved pairing and recovery](docs/input-sharing.md#connection-and-consent).
 - The host stores its eight-digit code in `Remote Screen/pairing-code` under your user configuration directory (`~/Library/Application Support` on macOS, `%AppData%` on Windows, or `$XDG_CONFIG_HOME` with a default of `~/.config` on Linux). Keep this file private. Test-pattern and HTTP hosts use separate codes. Removing the file while the host is stopped generates a fresh code at the next start.
 - Use `-cert host.pem -key host-key.pem` for a certificate your browsers trust. Open the matching hostname or IP. The optional `-http` flag exposes the pairing code and signaling in clear text. WebRTC still encrypts the media, but an attacker could tamper with the connection setup. Use it only for tests on an isolated trusted network.
 

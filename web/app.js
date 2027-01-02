@@ -5,7 +5,7 @@ $("#guide").onclick = () => guide.showModal();
 $("#close").onclick = () => guide.close();
 
 const setup = {
-  darwin: "For extra displays, allow Screen & System Audio Recording on the Mac. For sharing the Mac’s mouse and keyboard with Linux, allow Accessibility. Check the host app or terminal in Privacy & Security and restart it if prompted.",
+  darwin: "For extra displays, allow Screen & System Audio Recording on the Mac. For sharing the Mac’s mouse and keyboard with a PC, allow Accessibility. Check the host app or terminal in Privacy & Security and restart it if prompted.",
   windows: "Install the full 64-bit GStreamer runtime and Virtual Display Driver (MttVDD). In Virtual Driver Control, add one screen per viewer. In Windows Display settings, extend each screen and select its resolution. Keep the primary display physical.",
   linux: "Use a GNOME Wayland session with PipeWire and GStreamer, including H.264 plugins. Each viewer creates a temporary display."
 };
@@ -32,7 +32,7 @@ async function start() {
 }
 
 function dashboard(info) {
-  document.title = "Host · Remote Screen";
+  document.title = (info.Name || "Host") + " · Remote Screen";
   $("#host").hidden = false;
   const urls = $("#urls");
   for (const url of info.URLs) urls.add(new Option(url, url));
@@ -57,30 +57,31 @@ function dashboard(info) {
     stop.hidden = !s.ID;
     check.hidden = !s.Pending;
     check.value = s.Pending ? s.Check : "";
-    stop.textContent = s.Pending ? "Decline" : s.Paired ? "Unpair Linux viewer" : "Stop sharing";
+    stop.textContent = s.Pending ? "Decline" : s.Paired ? "Unpair PC" : "Stop sharing";
     approve.textContent = s.Remember ? "Numbers match · Pair" : "Numbers match · Allow";
     stop.onclick = () => control("stopInput", s.ID);
     approve.onclick = () => control("approveInput", s.ID);
     if (!s.ID) {
-      status.textContent = s.Error ? "Sharing stopped" : "Use your Mac’s controls in Linux apps";
-      details.textContent = s.Error || "Choose Share mouse and keyboard in the Linux desktop viewer. Approve the request here.";
+      status.textContent = s.Error ? "Sharing stopped" : "Use your Mac’s controls on a Windows or Linux PC";
+      details.textContent = s.Error || "Choose Share mouse and keyboard in the desktop viewer on that PC. Approve the request here.";
       return;
     }
+    const peer = s.Name ? s.Name + " · " + s.IP : s.IP;
     const position = {right:"Right",left:"Left",above:"Above",below:"Below",shortcut:"Shortcut only"}[s.Side];
     if (s.Pending) {
-      status.textContent = "Share with " + s.IP + "? · " + position;
+      status.textContent = "Share with " + peer + "? · " + position;
       details.textContent = s.Remember ?
-        "Compare this number on Linux. This viewer will reconnect automatically until either side unpairs. It receives your clicks and keystrokes when you switch." :
-        "Check this number on Linux. When you switch, your clicks and keystrokes will go to that computer.";
+        "Compare this number on the PC. This viewer will reconnect automatically until either side unpairs. It receives your clicks and keystrokes when you switch." :
+        "Check this number on the PC. When you switch, your clicks and keystrokes will go to that computer.";
     } else if (s.Offline) {
-      status.textContent = "Paired with Linux · " + s.IP + " · " + position;
-      details.textContent = s.Error || "Waiting for the paired Linux viewer. It can reconnect without another code.";
+      status.textContent = "Paired with " + peer + " · " + position;
+      details.textContent = s.Error || "Waiting for the paired PC. It can reconnect without another code.";
     } else {
-      status.textContent = (s.Ready ? (s.Remote ? "Controlling Linux" : "Controlling the Mac") : "Waiting for permissions") +
-        " · " + s.IP + " · " + position;
+      status.textContent = (s.Ready ? (s.Remote ? "Controlling the PC" : "Controlling the Mac") : "Waiting for permissions") +
+        " · " + peer + " · " + position;
       details.textContent = s.Error || (s.Ready ?
-        "Press Ctrl + Option + Space on the Mac to switch." + (s.Relative ? " Use this shortcut to return from Linux." : "") :
-        "Allow remote interaction on Linux and Accessibility on the Mac if prompted.");
+        "Press Ctrl + Option + Space on the Mac to switch." + (s.Relative ? " Use this shortcut to return from the PC." : "") :
+        "Allow remote interaction on the PC and Accessibility on the Mac if prompted.");
     }
   }
   let previous, revision = 0;
@@ -100,7 +101,7 @@ function dashboard(info) {
     $("#displays").replaceChildren();
     for (const display of data.Displays) {
       const row = $("#row").content.firstElementChild.cloneNode(true);
-      row.querySelector("strong").textContent = "Display " + display.Slot;
+      row.querySelector("strong").textContent = "Display " + display.Slot + (display.Name ? " · " + display.Name : "");
       const size = display.Live ? display.Width + " × " + display.Height : "Starting…";
       row.querySelector("p").textContent = display.IP + " · " + size +
         (display.Live ? " · " + display.Encoder + " · " + (display.TargetKbps/1000).toFixed(1) + " Mbps target" : "");
@@ -148,7 +149,7 @@ function dashboard(info) {
 
 function viewer(info) {
   $("#viewer").hidden = false;
-  if (info.InputSharing && desktopPlatform(navigator) === "linux") $("#linuxInput").hidden = false;
+  if (info.InputSharing && ["linux", "windows"].includes(desktopPlatform(navigator))) $("#pcInput").hidden = false;
   const pin = $("#pin"), size = $("#size"), connect = $("#connect");
   const live = $("#live"), video = $("video"), pointer = $("#pointer");
   let socket, peer, hideTimer, wake, connectionTimer, statsTimer;
@@ -369,7 +370,9 @@ function viewer(info) {
     socket = ws;
     connectionTimer = setTimeout(() => end("Connection timed out. Check the host."), 35000);
     const Retina = !$("#retinaRow").hidden && $("#retina").checked;
-    ws.onopen = () => ws.send(JSON.stringify({Code, Width, Height, Retina, Regions:supportsRegions}));
+    // Pages cannot read the hostname, so the host lists the kind of browser.
+    const Name = ({darwin: "Mac", windows: "Windows", linux: "Linux"}[desktopPlatform(navigator)] || "Mobile") + "-browser";
+    ws.onopen = () => ws.send(JSON.stringify({Code, Width, Height, Retina, Regions:supportsRegions, Name}));
     ws.onclose = () => { if (socket === ws) end("Connection closed. Check the host and try again."); };
     if (!window.RTCPeerConnection) return end("This browser does not support WebRTC.");
     ws.onmessage = async ({data}) => {

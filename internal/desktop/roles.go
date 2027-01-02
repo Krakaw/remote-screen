@@ -21,6 +21,7 @@ type Host interface {
 type HostInfo struct {
 	Addresses                    []string
 	Code, Fingerprint, Dashboard string
+	Name                         string
 	Connected                    int
 	Input                        input.Status
 }
@@ -120,7 +121,7 @@ func (a *app) updateHost(now time.Time) {
 		if !now.Before(a.refresh) {
 			a.refresh = now.Add(500 * time.Millisecond)
 			info := a.server.Info()
-			if info.Code != a.info.Code || info.Connected != a.info.Connected || info.Input != a.info.Input {
+			if info.Name != a.info.Name || info.Code != a.info.Code || info.Connected != a.info.Connected || info.Input != a.info.Input {
 				a.info = info
 				a.dirty = true
 			}

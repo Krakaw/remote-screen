@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"remote-screen/internal/identity"
 	"remote-screen/internal/protocol"
 )
 
@@ -114,6 +115,7 @@ func (e Endpoint) tlsConfig(approved string) (*tls.Config, error) {
 }
 
 type HostInfo struct {
+	Name         string
 	Platform     string
 	Demo         bool
 	LiveResize   bool
@@ -138,6 +140,7 @@ func (e Endpoint) info(ctx context.Context, cfg *tls.Config) (HostInfo, error) {
 	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&info) != nil || info.Platform == "" {
 		return HostInfo{}, errors.New("This is not a Remote Screen viewer address")
 	}
+	info.Name = identity.Valid(info.Name)
 	return info, nil
 }
 
@@ -159,6 +162,7 @@ func (e Endpoint) pair(ctx context.Context, pin string, request protocol.Request
 	if err != nil {
 		return nil, err
 	}
+	request.Name = identity.Name()
 	request.HEVC = request.HEVC && info.HEVC && info.Platform == "darwin"
 	if info.Platform != "darwin" || info.Demo || request.Width < 2560 {
 		request.Retina = false

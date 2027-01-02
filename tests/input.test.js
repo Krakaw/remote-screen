@@ -60,7 +60,7 @@ test("input approval and focus update independently of the display list", async 
   assert.match($("#inputStatus").textContent, /Controlling the Mac/);
   info.Input.Remote = true;
   await refresh();
-  assert.match($("#inputStatus").textContent, /Controlling Linux/);
+  assert.match($("#inputStatus").textContent, /Controlling the PC/);
   assert.equal($("#stopInput").textContent, "Stop sharing");
   info.Input = {Error: "Check Accessibility"};
   await $("#stopInput").onclick();
@@ -84,13 +84,13 @@ test("paired input stays visible and revocable while offline", async () => {
   await refresh();
   assert.match($("#approveInput").textContent, /Pair/);
   assert.match($("#inputInfo").textContent, /automatically/);
-  info.Input = {ID: 11, IP: "192.168.1.2", Side: "right", Paired: true, Offline: true};
+  info.Input = {ID: 11, Name: "desk", IP: "192.168.1.2", Side: "right", Paired: true, Offline: true};
   await refresh();
   assert.equal($("#approveInput").hidden, true);
   assert.equal($("#inputCheck").value, "");
   assert.equal($("#stopInput").hidden, false);
   assert.match($("#stopInput").textContent, /Unpair/);
-  assert.match($("#inputStatus").textContent, /Paired with Linux/);
+  assert.match($("#inputStatus").textContent, /Paired with desk · 192/);
   assert.doesNotMatch($("#rotate").title, /stop input/);
   await $("#stopInput").onclick();
   assert.deepEqual(actions.pop(), {Action: "stopInput", ID: 11});

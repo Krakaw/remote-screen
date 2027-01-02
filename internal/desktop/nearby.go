@@ -51,7 +51,8 @@ func (a *app) updateNearby(now time.Time) {
 	case h := <-a.found:
 		for i, old := range a.hosts {
 			if old.Address == h.Address {
-				a.hosts[i].expires = now.Add(discovery.Lifetime)
+				a.hosts[i] = listing{h, now.Add(discovery.Lifetime)}
+				a.dirty = a.dirty || old.Host != h
 				return
 			}
 		}

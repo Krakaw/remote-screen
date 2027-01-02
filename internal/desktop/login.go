@@ -2,7 +2,9 @@ package desktop
 
 import (
 	"errors"
+	"strings"
 
+	"remote-screen/internal/identity"
 	"remote-screen/internal/viewer/platform"
 )
 
@@ -33,6 +35,8 @@ type loginSettings struct {
 	mode    loginMode
 	readErr bool
 	message string
+	// The name being edited, and the field to focus again afterwards.
+	name, focus string
 }
 
 var errLoginOccupied = errors.New("Another startup entry uses this name. Check your system’s startup settings.")
@@ -67,10 +71,29 @@ func (a *app) handleSettings(e platform.Event, key string) bool {
 		switch {
 		case e.Kind == "key" && (key == "escape" || key == "return" || key == "settings"),
 			e.Kind == "click" && key == "doneSettings":
+			if identity.Set(s.name) != nil {
+				s.message = "Couldn’t save the name. Check permissions and try again."
+				break
+			}
 			s.open = false
+			a.focus, a.selected = s.focus, false
 			a.boxes = nil
 		case e.Kind == "refresh":
 			s.refresh()
+		case e.Kind == "text" || e.Kind == "paste":
+			if a.selected {
+				s.name = ""
+			}
+			s.name = identity.Clean(s.name + strings.TrimRight(e.Text, "\r\n"))
+			a.selected = false
+		case e.Kind == "key" && key == "all" || e.Kind == "click" && key == "name":
+			a.selected = true
+		case e.Kind == "key" && key == "backspace":
+			if a.selected {
+				s.name = ""
+			}
+			s.name = s.name[:max(0, len(s.name)-1)]
+			a.selected = false
 		case e.Kind == "click" && !s.readErr && (key == "login" || key == "minimizeLogin"):
 			mode := loginOff
 			if key == "minimizeLogin" {
@@ -106,6 +129,8 @@ func (a *app) handleSettings(e platform.Event, key string) bool {
 	}
 	s.refresh()
 	s.open = true
+	s.name, s.focus = identity.Name(), a.focus
+	a.focus, a.selected = "name", false
 	a.boxes = nil
 	return true
 }
@@ -113,27 +138,28 @@ func (a *app) handleSettings(e platform.Event, key string) bool {
 func (p *painter) loginForm(x, y, w int) {
 	s := p.login
 	p.text(x, y+13, -25, ink, "Settings")
-	p.text(x, y+55, -17, ink, "When you sign in")
+	p.field("name", x, y+47, w, "Name shown to other computers", s.name, identity.Default())
+	p.text(x, y+137, -17, ink, "When you sign in")
 	if !s.readErr {
-		p.check("login", x, y+78, w, s.mode != loginOff, "Start Remote Screen at login")
+		p.check("login", x, y+154, w, s.mode != loginOff, "Start Remote Screen at login")
 		if s.mode != loginOff {
-			p.check("minimizeLogin", x+27, y+116, w-27, s.mode == loginMinimized, "Start minimized")
+			p.check("minimizeLogin", x+27, y+190, w-27, s.mode == loginMinimized, "Start minimized")
 		} else {
-			p.box(x+27, y+116, 18, 18, 4, border)
-			p.box(x+28, y+117, 16, 16, 3, paper)
-			p.text(x+54, y+130, 14, muted, "Start minimized")
+			p.box(x+27, y+190, 18, 18, 4, border)
+			p.box(x+28, y+191, 16, 16, 3, paper)
+			p.text(x+54, y+204, 14, muted, "Start minimized")
 		}
 	}
 	if s.message != "" {
-		p.messageText(x, y+178, w, s.message)
+		p.messageText(x, y+242, w, s.message)
 	} else {
-		p.text(x, y+178, 15, muted, "Applies only to your account on this computer.")
+		p.text(x, y+242, 15, muted, "Applies only to your account on this computer.")
 		if p.canReceiveInput {
-			p.text(x, y+209, 15, ink, "If paired, the viewer reconnects to your Mac.")
-			p.text(x, y+232, 15, ink, "Otherwise, choose a role when the app opens.")
+			p.text(x, y+267, 15, ink, "If paired, the viewer reconnects to your Mac.")
+			p.text(x, y+289, 15, ink, "Otherwise, choose a role when the app opens.")
 		} else {
-			p.text(x, y+209, 15, ink, "Choose Host or Viewer when the app opens.")
+			p.text(x, y+267, 15, ink, "Choose Host or Viewer when the app opens.")
 		}
 	}
-	p.text(x, y+319, 14, muted, "Changes are saved automatically.")
+	p.text(x, y+329, 14, muted, "Changes are saved automatically.")
 }

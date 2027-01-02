@@ -1,6 +1,6 @@
 # Remote Screen · Viewer
 
-Open Remote Screen on both computers. Choose **Host** on the primary computer and **Viewer** on the extra one. Both roles are included in the same executable. See the [host setup](README.md#host-setup) to prepare a computer for hosting. Use a trusted local network. **Extra monitor** displays the host desktop. On Linux, [Share mouse and keyboard](#share-mouse-and-keyboard) lets you control Linux apps from a Mac. Audio is unsupported.
+Open Remote Screen on both computers. Choose **Host** on the primary computer and **Viewer** on the extra one. Both roles are included in the same executable. See the [host setup](README.md#host-setup) to prepare a computer for hosting. Use a trusted local network. **Extra monitor** displays the host desktop. On Windows and Linux, [Share mouse and keyboard](#share-mouse-and-keyboard) lets you control that computer’s apps from a Mac. Audio is unsupported.
 
 ## Install
 
@@ -18,7 +18,7 @@ chmod +x remote-screen-linux-x64
 
 On Intel graphics, also install `intel-media-va-driver-non-free` for hardware decoding. Ubuntu's default `intel-media-va-driver` lacks the video processor the viewer needs, so it uses software decoding instead. Press **D** while connected to check **Decoder**.
 
-The Windows and Linux builds use a shared GStreamer decoder and SDL2 renderer. They attempt hardware decoding before software fallback. Each decoded frame passes through system memory for texture upload. The Linux build has passed a Debian software decoding test with a virtual display. Physical Linux desktops and the Windows build still need verification.
+The Windows and Linux builds use a shared GStreamer decoder and SDL2 renderer. They attempt hardware decoding before software fallback. Each decoded frame passes through system memory for texture upload. The Linux build has passed a Debian software decoding test with a virtual display. On a Windows PC with GStreamer 1.28, the headless viewer decoded a 1080p test pattern in hardware. Physical Linux desktops and Windows rendering still need verification.
 
 ## Pair
 
@@ -29,29 +29,30 @@ The Windows and Linux builds use a shared GStreamer decoder and SDL2 renderer. T
 
 ## Share mouse and keyboard
 
-This mode needs the desktop app on both computers. The browser remains a display viewer. Use the Linux app in a logged-in desktop session as your regular user. On Debian or Ubuntu, install `libsdl2-2.0-0`. Input sharing skips GStreamer.
+This mode needs the desktop app on both computers. The browser remains a display viewer. Use the Windows or Linux app in a logged-in desktop session as your regular user. Windows needs `SDL2.dll` beside the executable. On Debian or Ubuntu, install `libsdl2-2.0-0`. Input sharing skips GStreamer.
 
-| Linux session | Input support |
+| Session | Input support |
 | --- | --- |
+| Windows | Built in, with no permission prompt. Windows blocks input to apps running as administrator unless Remote Screen also runs as administrator. The lock screen and UAC prompts need the PC’s own keyboard and pause sharing until dismissed. Windows may hide the pointer if no mouse is attached. |
 | X11 | Install `libxtst6`. The X server needs the XTEST extension. |
 | Wayland | Use a desktop with the Remote Desktop portal, such as GNOME with `xdg-desktop-portal-gnome`. Install `libei1` where available for precise pointer placement and edge return. Older portals may offer only relative movement. Minimal systems also need the desktop’s graphics drivers, typically `libegl1` and `libgl1`. |
 
 1. On the Mac, choose **Host** and keep its window or dashboard open. Use the normal HTTPS host. Sharing is unavailable in test-pattern and plain HTTP modes.
-2. On Linux, choose **Viewer → Share mouse and keyboard**. Pick where Linux sits relative to the Mac. Choose **Shortcut only** to disable automatic switching at the edges.
+2. On the PC, choose **Viewer → Share mouse and keyboard**. Pick where its screen sits relative to the Mac. Choose **Shortcut only** to disable automatic switching at the edges.
 3. Select the Mac or paste its viewer address. Enter the eight-digit code and click **Pair and share**. If asked, compare the full SHA-256 fingerprint with the Mac before sending your code.
 4. Compare the new six-digit number on both screens. On the Mac, check the requesting address and position, then choose **Numbers match · Pair** only if you recognize the request. This authorizes that viewer for future connections.
 5. On Wayland, enable remote interaction and allow both keyboard and pointer. On the Mac, grant **Accessibility** or **Device Control and Data Access** to Remote Screen or the launching terminal in **System Settings → Privacy & Security** if prompted. Reopen the app if requested. Operating system permissions are separate from the saved pairing.
 
-To resume at sign-in, open **Settings…** on both computers and enable **Start Remote Screen at login** on each. On Linux, select **Start minimized** to keep the viewer in the taskbar. The Mac can keep a paired host in the menu bar. [Start at login](README.md#start-at-login) explains each option.
+To resume at sign-in, open **Settings…** on both computers and enable **Start Remote Screen at login** on each. On the PC, select **Start minimized** to keep the viewer in the taskbar. The Mac can keep a paired host in the menu bar. [Start at login](README.md#start-at-login) explains each option.
 
-The Mac has control first. Minimize the viewer and keep your Linux apps open. Press **Ctrl + Option + Space** on the Mac to switch either way. You can also push briefly past the chosen outer edge, away from corners, with no keys or buttons held. To return, push back across the same boundary. If the viewer says to use the shortcut, its desktop supplies relative motion only.
+The Mac has control first. Minimize the viewer and keep your other apps open. Press **Ctrl + Option + Space** on the Mac to switch either way. You can also push briefly past the chosen outer edge, away from corners, with no keys or buttons held. To return, push back across the same boundary. If the viewer says to use the shortcut, its desktop supplies relative motion only.
 
-Both windows indicate which computer receives input. The Mac menu bar also shows **Mac** or **Linux** while sharing. Linux uses its own keyboard layout. Command maps to Super, Option to Alt and Control to Ctrl. Choose **Swap Command and Control on Linux** before pairing to use Command+C for Ctrl+C and Control for Super.
+Both windows indicate which computer receives input. The Mac menu bar also shows **Mac** or **PC** while sharing. The PC uses its own keyboard layout. Command maps to Super or the Windows key, Option to Alt and Control to Ctrl. Choose **Swap Command and Control on this PC** before pairing to use Command+C for Ctrl+C and Control for Super or the Windows key.
 
 With both apps updated, the computers remember each other. Open the apps again after quitting, or let them reconnect after network interruptions, sleep or a screen lock. Each connection starts with control on the Mac. No new setup code, certificate comparison or six-digit check is needed for that pairing. Older versions can share for one session and require approval again.
 
-- **Pause sharing** on Linux releases input while keeping the pairing. Adjust the position or key mapping, then choose **Resume sharing**. To use Linux as a display, choose **Extra monitor**. On the Mac, **Stop hosting** ends the current session and keeps the pairing.
-- **Unpair** on Linux or **Unpair Linux viewer** on the Mac removes authorization. Pair again to share with that computer. If a device is offline, the other end learns about the removal on the next contact.
+- **Pause sharing** on the PC releases input while keeping the pairing. Adjust the position or key mapping, then choose **Resume sharing**. To use the PC as a display, choose **Extra monitor**. On the Mac, **Stop hosting** ends the current session and keeps the pairing.
+- **Unpair** on the PC or **Unpair PC** on the Mac removes authorization. Pair again to share with that computer. If a device is offline, the other end learns about the removal on the next contact.
 - If Linux revokes desktop access, choose **Resume sharing** and approve the system prompt. Some Wayland desktops may ask for permission each session. If the Mac’s identity changes, verify why before unpairing and pairing again.
 
 To preselect the position, run `./remote-screen-linux-x64 viewer -input right`. Other values are `left`, `above`, `below` and `shortcut`. A plain `viewer` launch resumes a saved pairing. For an extra monitor, use `viewer -host ADDRESS` or choose **Extra monitor** after pausing. Headless input sharing is unavailable. Windows, files and clipboard contents stay on their original computer.

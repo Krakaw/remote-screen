@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"remote-screen/internal/identity"
 	"remote-screen/internal/input"
 )
 
@@ -74,7 +75,7 @@ func (h *host) rememberInput(ctx context.Context, s *inputSession) error {
 	if ctx.Err() != nil || h.closed || h.sharing != s || h.inputPeer != nil {
 		return input.ErrProtocol
 	}
-	p := &input.HostPair{PublicKey: s.key, IP: s.IP, Side: s.Side}
+	p := &input.HostPair{PublicKey: s.key, IP: s.IP, Side: s.Side, Name: s.Name}
 	if err := p.Save(); err != nil {
 		h.inputError = "Could not save the input pairing on the Mac."
 		return errors.New(h.inputError)
@@ -109,22 +110,26 @@ func (h *host) requestInput(req input.Request, ip string, stop context.CancelFun
 			return nil, err
 		}
 		if h.inputPeer != nil {
-			return nil, errors.New("This Mac is paired. Unpair the previous Linux viewer on the Mac first.")
+			return nil, errors.New("This Mac is paired. Unpair the previous viewer on the Mac first.")
 		}
 	}
 	if h.sharing != nil {
 		return nil, errors.New("Another computer is already sharing or waiting for input.")
 	}
-	id := h.peerID
+	id, name := h.peerID, identity.Valid(req.Name)
 	if !resume {
 		h.next++
 		id = h.next
 	}
 	s := &inputSession{
-		Status:   input.Status{ID: id, IP: ip, Side: req.Side, Pending: !resume, Remember: req.Action == input.Pair, Paired: resume},
+		Status:   input.Status{ID: id, Name: name, IP: ip, Side: req.Side, Pending: !resume, Remember: req.Action == input.Pair, Paired: resume},
 		decision: make(chan bool, 1), stop: stop, key: req.PublicKey,
 	}
 	if resume {
+		if name != "" {
+			h.inputPeer.Name = name
+		}
+		s.Name = h.inputPeer.Name
 		h.inputPeer.IP, h.inputPeer.Side = ip, req.Side
 	} else {
 		s.Check = freshCode()[:6]
@@ -236,7 +241,7 @@ func (h *host) runInput(ctx context.Context, cancel context.CancelFunc, c *webso
 	case <-ctx.Done():
 		return nil
 	case <-time.After(input.ApprovalTimeout):
-		return errors.New("Linux input permission timed out.")
+		return errors.New("The PC’s input permission timed out.")
 	case e := <-in:
 		screen = input.Screen{Width: e.X, Height: e.Y}
 		if e.Type != input.ScreenSize || !screen.Valid() {

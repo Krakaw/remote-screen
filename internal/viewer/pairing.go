@@ -15,14 +15,16 @@ import (
 
 	"github.com/gorilla/websocket"
 	"remote-screen/internal/discovery"
+	"remote-screen/internal/identity"
 	"remote-screen/internal/input"
 	"remote-screen/internal/privatefile"
 )
 
-// InputPair is local to the Linux viewer. Neither setup number is saved.
+// InputPair is local to the viewer. Neither setup number is saved.
 // HostKey pins the Mac's TLS public key across fresh certificates and IPs.
 type InputPair struct {
 	Address, HostKey, Side string
+	Name                   string `json:",omitempty"`
 	SwapCommand            bool
 	Seed                   []byte
 	PortalToken            string `json:",omitempty"`
@@ -57,6 +59,7 @@ func LoadInputPair() (*InputPair, error) {
 	if err != nil || code != "" || addr != p.Address || decodeErr != nil || len(key) != 32 || !input.ValidSide(p.Side) || len(p.Seed) != ed25519.SeedSize {
 		return nil, errSavedPair
 	}
+	p.Name = identity.Valid(p.Name)
 	return &p, nil
 }
 
@@ -79,7 +82,7 @@ func (p *InputPair) save(first bool) error {
 	if err != nil {
 		return err
 	}
-	if old.Address == p.Address && old.Side == p.Side && old.SwapCommand == p.SwapCommand && old.PortalToken == p.PortalToken {
+	if old.Address == p.Address && old.Name == p.Name && old.Side == p.Side && old.SwapCommand == p.SwapCommand && old.PortalToken == p.PortalToken {
 		return nil
 	}
 	if privatefile.Write(path, data) != nil {

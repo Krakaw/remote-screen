@@ -7,7 +7,6 @@ import (
 	"image"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -130,7 +129,7 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 			o.retina = true
 		}
 	}
-	a := app{canReceiveInput: runtime.GOOS == "linux", startHost: start, win: w, options: o, ctx: ctx, dirty: true, focus: "host", painter: newPainter(), mouse: image.Pt(-1, -1)}
+	a := app{canReceiveInput: input.CanReceive, startHost: start, win: w, options: o, ctx: ctx, dirty: true, focus: "host", painter: newPainter(), mouse: image.Pt(-1, -1)}
 	a.login.item = systemLogin
 	defer a.closeHost()
 	defer a.stopBrowsing()
@@ -355,7 +354,7 @@ func (a *app) connect(pin string) {
 		go func() {
 			req := input.Request{Code: o.code, Side: o.side, SwapCommand: o.swapCommand}
 			err := viewer.MaintainInput(ctx, endpoint, o.pin, req, saved, input.Open, func(s input.Status) {
-				// A busy or minimized UI must not delay Linux input or cleanup.
+				// A busy or minimized UI must not delay input or cleanup.
 				select {
 				case <-updates:
 				default:

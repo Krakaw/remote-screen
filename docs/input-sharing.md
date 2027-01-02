@@ -1,4 +1,6 @@
-# Share a Mac’s mouse and keyboard with Linux
+# Share a Mac’s mouse and keyboard with Windows or Linux
+
+This design was written for Linux. Windows uses the same connection, pairing and routing, and injects input with `SendInput` ([device](../internal/input/device_windows.go)). Windows does not repeat injected keys, so the viewer repeats them using the system’s delay and rate. On a Windows PC over Remote Desktop, `SendInput` moved the pointer to the exact pixel and pressed and released modifiers. A full Mac to Windows session still needs checking. To repeat the injection check, run `go test -run TestSendInputOnDesktop ./internal/input` in a signed-in desktop session with `REMOTE_SCREEN_TEST_DESKTOP=1`.
 
 The native Linux viewer offers two choices. [Setup and controls](../VIEWER.md#share-mouse-and-keyboard) cover pairing, permissions and the switch shortcut.
 

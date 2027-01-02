@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"remote-screen/internal/identity"
 	"remote-screen/internal/input"
 )
 
@@ -14,7 +15,7 @@ var errInputEnded = errors.New("The input connection closed.")
 // negotiates media, or tries to fall back to a display.
 func ShareInput(parent context.Context, e Endpoint, pin string, req input.Request, open input.OpenDevice, update func(input.Status)) error {
 	if !ValidCode(req.Code) || !input.ValidSide(req.Side) || req.Action != "" {
-		return errors.New("Check the pairing code and Linux computer position.")
+		return errors.New("Check the pairing code and computer position.")
 	}
 	return shareInput(parent, e, pin, req, nil, open, update)
 }
@@ -57,6 +58,10 @@ func shareInput(parent context.Context, e Endpoint, pin string, req input.Reques
 		p = newInputPair(e, req)
 		req.Action = input.Pair
 	}
+	if p != nil && info.Name != "" {
+		p.Name = info.Name
+	}
+	req.Name = identity.Name()
 	c, err := e.socket(ctx, cfg, "/input")
 	if err != nil {
 		return err
@@ -73,7 +78,7 @@ func shareInput(parent context.Context, e Endpoint, pin string, req input.Reques
 		return errInputEnded
 	}
 	in := input.Read(ctx, cancel, c)
-	state := input.Status{Side: req.Side, IP: e.Host, Remember: req.Action == input.Pair}
+	state := input.Status{Name: info.Name, Side: req.Side, IP: e.Host, Remember: req.Action == input.Pair}
 	steps := []string{input.Verify, input.Approved}
 	if p != nil {
 		if req.Action == input.Resume {
@@ -153,7 +158,7 @@ func shareInput(parent context.Context, e Endpoint, pin string, req input.Reques
 	defer dev.Close()
 	screen := dev.Screen()
 	if !screen.Valid() {
-		return errors.New("Unsupported Linux desktop dimensions.")
+		return errors.New("Unsupported desktop dimensions.")
 	}
 	state.Relative = screen.Width == 0
 	if input.Write(c, input.Event{Type: input.ScreenSize, X: screen.Width, Y: screen.Height}) != nil {
@@ -261,7 +266,7 @@ func MaintainInput(ctx context.Context, e Endpoint, pin string, req input.Reques
 			p.Side, p.SwapCommand = saved.Side, saved.SwapCommand
 			saved = p
 		}
-		update(input.Status{IP: saved.Address, Paired: true, Offline: true, Side: saved.Side, Error: err.Error()})
+		update(input.Status{Name: saved.Name, IP: saved.Address, Paired: true, Offline: true, Side: saved.Side, Error: err.Error()})
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

@@ -37,6 +37,8 @@ async function loadViewer(storage, hash = "") {
       close() {}
     }
   };
+  page.navigator = {};
+  page.desktopPlatform = () => "windows";
   vm.runInNewContext(source, page);
   await new Promise(resolve => setImmediate(resolve));
   return {

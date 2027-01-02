@@ -16,7 +16,8 @@ var Modes = []Mode{{1280, 720}, {1440, 900}, {1600, 900}, {1920, 1080}, {1920, 1
 type Request struct {
 	Code            string
 	Retina, Regions bool
-	HEVC            bool `json:",omitempty"`
+	HEVC            bool   `json:",omitempty"`
+	Name            string `json:",omitempty"`
 	Mode
 }
 

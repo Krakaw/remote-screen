@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 
+	"remote-screen/internal/identity"
 	"remote-screen/internal/privatefile"
 )
 
@@ -58,10 +59,11 @@ func (r Request) Authentic(state *tls.ConnectionState) bool {
 	return err == nil && ed25519.Verify(r.PublicKey, data, r.Proof)
 }
 
-// HostPair contains only the viewer's public key. The address is for display.
+// HostPair contains only the viewer's public key. The name and address are for display.
 type HostPair struct {
 	PublicKey []byte
 	IP, Side  string
+	Name      string `json:",omitempty"`
 }
 
 func hostPairPath() (string, error) {
@@ -85,6 +87,7 @@ func LoadHostPair() (*HostPair, error) {
 		!ValidSide(p.Side) || net.ParseIP(p.IP) == nil {
 		return nil, errors.New("invalid saved input viewer")
 	}
+	p.Name = identity.Valid(p.Name)
 	return &p, nil
 }
 

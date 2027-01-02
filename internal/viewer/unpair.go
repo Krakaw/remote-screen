@@ -44,7 +44,7 @@ func (p *InputPair) Unpair(ctx context.Context) error {
 			os.Remove(path)
 		}
 	} else if !queued {
-		return errors.New("Unpaired locally. Remove the Linux viewer on the Mac too.")
+		return errors.New("Unpaired locally. Unpair on the Mac too.")
 	}
 	return nil
 }

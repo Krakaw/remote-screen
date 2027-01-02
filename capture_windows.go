@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"remote-screen/internal/gstlib"
 )
 
 var (
@@ -31,20 +29,7 @@ func captureChild() bool {
 	return false
 }
 
-func openGST(name string) (uintptr, error) {
-	root := os.Getenv("GSTREAMER_1_0_ROOT_MSVC_X86_64")
-	bin := filepath.Join(root, "bin")
-	if !filepath.IsAbs(root) {
-		tool, err := exec.LookPath("gst-launch-1.0.exe")
-		if err != nil {
-			return 0, err
-		}
-		bin = filepath.Dir(tool)
-	}
-	file := filepath.Join(bin, name+"-0.dll")
-	library, err := windows.LoadLibraryEx(file, 0, windows.LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|windows.LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
-	return uintptr(library), err
-}
+func openGST(name string) (uintptr, error) { return gstlib.Load(name) }
 
 func platformEncoders() []string {
 	return []string{nvenc, "qsvh264enc rate-control=cbr b-frames=0 gop-size=120", "mfh264enc low-latency=true bframes=0 cabac=false gop-size=120"}

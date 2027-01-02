@@ -19,6 +19,7 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
+	"remote-screen/internal/identity"
 	"remote-screen/internal/protocol"
 )
 
@@ -231,7 +232,7 @@ func (a *app) paint() *image.RGBA {
 		}
 		if p.side != "" || (p.phase >= hosting && p.info.Input.ID != 0) {
 			title = "Share mouse and keyboard"
-			first, second = "Use the Mac’s controls in Linux apps.", "Each computer keeps its own desktop."
+			first, second = "Use the Mac’s controls in the PC’s apps.", "Each computer keeps its own desktop."
 		}
 		p.text(x+30, y+315, -17, ink, title)
 		p.text(x+30, y+341, 14, muted, first)
@@ -268,7 +269,7 @@ func (p *painter) form(x, y, w int) {
 		p.button("startHost", x, y+82, w, 50, "Host", white, orange)
 		hostLabel := "Extend this desktop onto other computers."
 		if runtime.GOOS == "darwin" {
-			hostLabel = "Extend this desktop or share input with Linux."
+			hostLabel = "Extend this desktop or share input with a PC."
 		}
 		p.text(x, y+157, 14, ink, hostLabel)
 		p.button("viewer", x, y+191, w, 50, "Viewer", white, charcoal)
@@ -290,7 +291,11 @@ func (p *painter) form(x, y, w int) {
 			p.hostInput(x, y, w)
 			return
 		}
-		p.text(x, y, -25, ink, "Hosting this desktop")
+		title := "Hosting this desktop"
+		if p.info.Name != "" {
+			title = "Hosting as " + p.info.Name
+		}
+		p.text(x, y, -25, ink, p.clip(title, -25, w))
 		p.text(x, y+35, 14, muted, "Viewer address")
 		addr := p.info.Addresses[p.address]
 		if len(p.info.Addresses) > 1 {
@@ -324,7 +329,7 @@ func (p *painter) form(x, y, w int) {
 		paired := p.side != "" && p.savedInput != nil
 		if paired {
 			p.text(x, y+49, -21, ink, "Paired with the Mac")
-			p.text(x, y+80, 15, muted, p.clip(p.savedInput.Address, 15, w))
+			p.text(x, y+80, 15, muted, p.clip(identity.Label(p.savedInput.Name, p.savedInput.Address), 15, w))
 		} else {
 			p.field("host", x, y+38, w, "Viewer address", p.host, "https://192.168.1.20:8484")
 			code := p.code
@@ -352,7 +357,7 @@ func (p *painter) form(x, y, w int) {
 		if p.side != "" {
 			action = "Pair and share"
 			p.text(x, y+194, 14, ink, "Share with this Mac until you unpair on either device.")
-			p.check("swapCommand", x, y+201, w, p.swapCommand, "Swap Command and Control on Linux")
+			p.check("swapCommand", x, y+201, w, p.swapCommand, "Swap Command and Control on this PC")
 		} else if enabled {
 			p.check("retina", x, y+193, w, p.retina, "Larger Mac text and controls (2×)")
 		} else {

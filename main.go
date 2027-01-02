@@ -31,6 +31,7 @@ import (
 
 	"remote-screen/internal/desktop"
 	"remote-screen/internal/discovery"
+	"remote-screen/internal/identity"
 	"remote-screen/internal/input"
 	"remote-screen/internal/privatefile"
 )
@@ -39,6 +40,7 @@ import (
 var assets embed.FS
 
 type settings struct {
+	Name         string
 	URLs         []string
 	Fingerprint  string
 	Platform     string
@@ -233,7 +235,7 @@ func startHost(opts hostOptions) (*runningHost, error) {
 func (h *runningHost) Errors() <-chan error { return h.issues }
 func (h *runningHost) Info() desktop.HostInfo {
 	s := h.status()
-	return desktop.HostInfo{Addresses: s.URLs, Code: s.Code, Fingerprint: s.Fingerprint, Connected: len(s.Displays), Input: s.Input, Dashboard: h.dashboardURL}
+	return desktop.HostInfo{Name: s.Name, Addresses: s.URLs, Code: s.Code, Fingerprint: s.Fingerprint, Connected: len(s.Displays), Input: s.Input, Dashboard: h.dashboardURL}
 }
 func (h *runningHost) Stop() {
 	h.cancel()
@@ -281,7 +283,7 @@ func addresses(bind net.IP) []net.IP {
 }
 
 // The generated leaf certificate still rotates each launch. Only a real
-// HTTPS Mac host keeps a signing key for previously paired Linux viewers.
+// HTTPS Mac host keeps a signing key for previously paired viewers.
 func hostKey(persistent bool) (*ecdsa.PrivateKey, error) {
 	if !persistent {
 		return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -347,7 +349,7 @@ func (h *host) viewer() http.Handler {
 		m.HandleFunc("GET /input", h.shareInput)
 	}
 	m.HandleFunc("GET /mode", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(settings{Demo: h.cfg.Demo, Platform: h.cfg.Platform, LiveResize: h.cfg.LiveResize, HEVC: h.cfg.HEVC, InputSharing: h.cfg.InputSharing, InputPairing: h.cfg.InputPairing})
+		json.NewEncoder(w).Encode(settings{Name: identity.Name(), Demo: h.cfg.Demo, Platform: h.cfg.Platform, LiveResize: h.cfg.LiveResize, HEVC: h.cfg.HEVC, InputSharing: h.cfg.InputSharing, InputPairing: h.cfg.InputPairing})
 	})
 	return h.site(m)
 }

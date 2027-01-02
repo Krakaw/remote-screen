@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package input
 
@@ -8,5 +8,5 @@ import (
 )
 
 func Open(context.Context) (Device, error) {
-	return nil, errors.New("Use the Linux desktop viewer to share a Mac’s mouse and keyboard.")
+	return nil, errors.New("Use the Windows or Linux desktop viewer to share a Mac’s mouse and keyboard.")
 }

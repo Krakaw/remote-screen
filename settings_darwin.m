@@ -1,7 +1,9 @@
 #import <AppKit/AppKit.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import "_cgo_export.h"
 
 @interface RSSettings : NSWindowController <NSWindowDelegate>
+@property(strong) NSTextField *name;
 @property(strong) NSButton *launch;
 @property(strong) NSButton *quiet;
 @property(strong) NSTextField *detail;
@@ -9,7 +11,7 @@
 
 @implementation RSSettings
 - (instancetype)init {
-    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 424, 222)
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 424, 276)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
         backing:NSBackingStoreBuffered defer:NO];
     self = [super initWithWindow:panel];
@@ -18,6 +20,18 @@
     panel.delegate = self;
     panel.releasedWhenClosed = NO;
     [panel center];
+
+    NSTextField *label = [NSTextField labelWithString:@"Name"];
+    label.frame = NSMakeRect(24, 228, 48, 20);
+    [panel.contentView addSubview:label];
+    self.name = [NSTextField textFieldWithString:@""];
+    self.name.frame = NSMakeRect(76, 226, 324, 24);
+    self.name.toolTip = @"Shown to other computers. Clear it to use this Mac’s hostname.";
+    self.name.accessibilityLabel = @"Name shown to other computers";
+    self.name.target = self;
+    self.name.action = @selector(changeName:);
+    [self.name.cell setSendsActionOnEndEditing:YES];
+    [panel.contentView addSubview:self.name];
 
     self.launch = [NSButton checkboxWithTitle:@"Start Remote Screen at login"
         target:self action:@selector(changeLogin:)];
@@ -44,7 +58,23 @@
     return self;
 }
 
+- (void)showName {
+    char *name = computerName();
+    self.name.stringValue = [NSString stringWithUTF8String:name];
+    free(name);
+}
+
+- (void)changeName:(id)sender {
+    if (!setComputerName((char *)self.name.stringValue.UTF8String)) NSBeep();
+    [self showName];
+}
+
+- (void)windowWillClose:(NSNotification *)note {
+    [self.window makeFirstResponder:nil]; // commits an edit in progress
+}
+
 - (void)windowDidBecomeKey:(NSNotification *)note {
+    if (!self.name.currentEditor) [self showName];
     [self refresh];
 }
 
