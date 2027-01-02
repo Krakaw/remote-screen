@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Package the combined host and viewer on macOS with Go and Xcode tools.
 set -euo pipefail
+command -v makensis >/dev/null || { echo "Install makensis for the Windows installer: brew install makensis" >&2; exit 1; }
 cd "$(dirname "$0")/.."
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -51,6 +52,15 @@ for archive in "$stage"/remote-screen-*.zip; do
   unzip -tq "$archive"
   mv "$archive" dist/
 done
+# The installer adds SDL2 to the Windows ZIP. Update the version and hash together.
+sdl=SDL2-2.32.10-win32-x64.zip
+curl -fsSL --retry 3 -o "$stage/$sdl" "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/$sdl"
+echo "6cf9706eefd0a4a06dc764007934d428afaf029fabdd408a9e646048c91e18fb  $stage/$sdl" | shasum -a 256 -c - >/dev/null
+unzip -q dist/remote-screen-windows-x64.zip -d "$stage/windows"
+unzip -q "$stage/$sdl" SDL2.dll README-SDL.txt -d "$stage/windows"
+setup=remote-screen-windows-x64-setup.exe
+makensis -V2 -WX "-DSTAGE=$stage/windows" "-DOUT=$stage/$setup" "-DVERSION=${RELEASE_VERSION:-dev}" windows/installer.nsi
+mv "$stage/$setup" dist/
 if [[ -d "dist/$app" ]]; then mv "dist/$app" "$stage/previous.app"; fi
 ditto "$stage/$app" "dist/$app"
 codesign --verify --deep --strict "dist/$app"

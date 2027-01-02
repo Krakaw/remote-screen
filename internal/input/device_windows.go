@@ -3,6 +3,8 @@ package input
 import (
 	"context"
 	"errors"
+	"os"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -41,13 +43,28 @@ type keyInput struct {
 type windowsDevice struct {
 	size   Screen
 	repeat repeater
+
+	mu sync.Mutex
+	// Set while the PC is locked and the unlock service delivers the input.
+	helper   *os.File
+	lockedAt time.Time
 }
+
+// The session reports an unlock before Windows shows the desktop.
+const unlockGrace = 2 * time.Second
 
 func Open(ctx context.Context) (Device, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := checkSession(); err != nil {
+	d := &windowsDevice{size: dimensions()}
+	if sessionLocked(currentSession) {
+		f, err := dialUnlock(ctx)
+		if err != nil {
+			return nil, err
+		}
+		d.helper, d.lockedAt = f, time.Now()
+	} else if err := checkSession(); err != nil {
 		return nil, err
 	}
 	var delay, speed uint32 = 1, 31
@@ -55,11 +72,12 @@ func Open(ctx context.Context) (Device, error) {
 	systemParameters.Call(0x0a, 0, uintptr(unsafe.Pointer(&speed)), 0)
 	// Delay 0-3 is 250 ms to 1 s. Speed 0-31 is about 2.5 to 30 per second.
 	rate := 2.5 + float64(min(speed, 31))*27.5/31
-	return &windowsDevice{size: dimensions(), repeat: repeater{
-		send:     sendKey,
+	d.repeat = repeater{
+		send:     d.sendKey,
 		delay:    time.Duration(min(delay, 3)+1) * 250 * time.Millisecond,
 		interval: time.Duration(float64(time.Second) / rate),
-	}}, nil
+	}
+	return d, nil
 }
 
 func metric(index uintptr) int {
@@ -76,32 +94,103 @@ func checkSession() error {
 		return ErrLocked
 	}
 	closeDesktop.Call(desktop)
-	// WTSINFOEXW up to SessionFlags, where zero means locked.
-	var info *struct{ level, _, id, state, flags uint32 }
-	var n uint32
-	ok, _, _ := querySession.Call(0, 0xffffffff, 25, uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&n)))
-	if ok == 0 || info == nil {
-		return nil
-	}
-	defer freeSession.Call(uintptr(unsafe.Pointer(info)))
-	if uintptr(n) >= unsafe.Sizeof(*info) && info.level == 1 && info.flags == 0 {
+	if locked, _ := sessionState(currentSession); locked {
 		return ErrLocked
 	}
 	return nil
 }
 
+const currentSession = ^uint32(0)
+
+// Only a session on screen counts. Switching users also locks the old one.
+func sessionLocked(session uint32) bool {
+	locked, active := sessionState(session)
+	return locked && active
+}
+
+func sessionState(session uint32) (locked, active bool) {
+	// WTSINFOEXW up to SessionFlags, where zero means locked.
+	var info *struct{ level, _, id, state, flags uint32 }
+	var n uint32
+	ok, _, _ := querySession.Call(0, uintptr(session), 25, uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&n)))
+	if ok == 0 || info == nil {
+		return false, false
+	}
+	defer freeSession.Call(uintptr(unsafe.Pointer(info)))
+	if uintptr(n) < unsafe.Sizeof(*info) || info.level != 1 {
+		return false, false
+	}
+	return info.flags == 0, info.state == 0
+}
+
 func (d *windowsDevice) Screen() Screen { return d.size }
-func (d *windowsDevice) Close()         { d.repeat.stop() }
+func (d *windowsDevice) Close() {
+	d.repeat.stop()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.hangUp()
+}
+
+// Caller holds d.mu.
+func (d *windowsDevice) hangUp() {
+	if d.helper != nil {
+		d.helper.Close()
+		d.helper = nil
+	}
+}
 
 func (d *windowsDevice) Check() error {
 	if dimensions() != d.size {
 		return errors.New("Windows display layout changed. Reconnect to share again.")
 	}
-	return checkSession()
+	unlocked, err := d.checkLock()
+	if unlocked {
+		// Do not repeat the Return that unlocked the PC into an app. This
+		// takes the repeater's lock, so d.mu must not be held here.
+		d.repeat.stop()
+	}
+	return err
 }
 
-func inject(in unsafe.Pointer) error {
+// Follows an unlock without ending the session. Locking still ends it, and
+// the reconnect opens the unlock service if it is installed.
+func (d *windowsDevice) checkLock() (unlocked bool, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.lockedAt.IsZero() {
+		return false, checkSession()
+	}
+	if sessionLocked(currentSession) {
+		if d.helper == nil {
+			return false, ErrLocked
+		}
+		d.lockedAt = time.Now()
+		return false, nil
+	}
+	if err := checkSession(); err != nil {
+		if time.Since(d.lockedAt) < unlockGrace {
+			return false, nil
+		}
+		return false, err
+	}
+	d.hangUp()
+	d.lockedAt = time.Time{}
+	return true, nil
+}
+
+func (d *windowsDevice) inject(in unsafe.Pointer) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.helper != nil {
+		if askUnlock(d.helper, in) == nil {
+			return nil
+		}
+		d.hangUp()
+	}
 	if n, _, _ := sendInput.Call(1, uintptr(in), unsafe.Sizeof(mouseInput{})); n == 1 {
+		return nil
+	}
+	if time.Since(d.lockedAt) < unlockGrace {
 		return nil
 	}
 	if err := checkSession(); err != nil {
@@ -110,9 +199,9 @@ func inject(in unsafe.Pointer) error {
 	return errors.New("Windows blocked the input. Reconnect to share again.")
 }
 
-func mouse(in mouseInput) error { return inject(unsafe.Pointer(&in)) }
+func (d *windowsDevice) mouse(in mouseInput) error { return d.inject(unsafe.Pointer(&in)) }
 
-func sendKey(e Event) error {
+func (d *windowsDevice) sendKey(e Event) error {
 	scan := scanCode(e.Code)
 	if scan == 0 {
 		return nil
@@ -124,7 +213,7 @@ func sendKey(e Event) error {
 	if !e.Down {
 		in.flags |= 2
 	}
-	return inject(unsafe.Pointer(&in))
+	return d.inject(unsafe.Pointer(&in))
 }
 
 func (d *windowsDevice) Send(e Event) error {
@@ -135,22 +224,22 @@ func (d *windowsDevice) Send(e Event) error {
 		return d.repeat.key(e)
 	case Move:
 		// Absolute motion over the whole virtual desktop.
-		return mouse(mouseInput{x: absolute(e.X, d.size.Width), y: absolute(e.Y, d.size.Height), flags: 0xc001})
+		return d.mouse(mouseInput{x: absolute(e.X, d.size.Width), y: absolute(e.Y, d.size.Height), flags: 0xc001})
 	case Button:
 		in := [...]mouseInput{{flags: 2}, {flags: 8}, {flags: 0x20}, {flags: 0x80, data: 1}, {flags: 0x80, data: 2}}[e.Code-272]
 		if !e.Down {
 			in.flags <<= 1
 		}
-		return mouse(in)
+		return d.mouse(in)
 	case Scroll:
 		// Positive Y scrolls down here and up in Windows.
 		if e.Y != 0 {
-			if err := mouse(mouseInput{flags: 0x800, data: uint32(int32(-e.Y))}); err != nil {
+			if err := d.mouse(mouseInput{flags: 0x800, data: uint32(int32(-e.Y))}); err != nil {
 				return err
 			}
 		}
 		if e.X != 0 {
-			return mouse(mouseInput{flags: 0x1000, data: uint32(int32(e.X))})
+			return d.mouse(mouseInput{flags: 0x1000, data: uint32(int32(e.X))})
 		}
 	}
 	return nil

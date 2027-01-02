@@ -120,17 +120,19 @@ The host tries NVIDIA NVENC, VA-API and then the x264 software encoder. Check `g
 
 **macOS** — Open the DMG, drag **Remote Screen.app** onto **Applications**, then eject the disk image. Open Remote Screen from Applications. If you downloaded the [Mac ZIP](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-macos.zip) from a host or GitHub, extract it and move the app to Applications.
 
-**Windows and Linux** — Extract the entire ZIP and keep the **Downloads** folder beside the executable. All packages include **Host** and **Viewer**.
+**Windows** — Run `remote-screen-windows-x64-setup.exe`. It installs the app and SDL2 for your account and adds a Start menu shortcut. Select **Unlock this PC from a Mac** to add the [unlock service](VIEWER.md#unlock-a-windows-pc-from-the-mac). The installer is unsigned, so Windows may ask you to confirm it. Remove the app in **Settings → Apps**.
+
+**Windows ZIP and Linux** — Extract the entire ZIP and keep the **Downloads** folder beside the executable. All packages include **Host** and **Viewer**.
 
 | System | Package | Open |
 | --- | --- | --- |
 | macOS 13+ on Apple silicon or Intel | [`remote-screen-macos.dmg`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-macos.dmg) | `Remote Screen.app` |
-| Windows x64 | [`remote-screen-windows-x64.zip`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-windows-x64.zip) | `remote-screen-windows-x64.exe` |
+| Windows x64 | [`remote-screen-windows-x64-setup.exe`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-windows-x64-setup.exe) or [ZIP](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-windows-x64.zip) | **Remote Screen** in the Start menu, or `remote-screen-windows-x64.exe` |
 | Linux x64 | [`remote-screen-linux-x64.zip`](https://github.com/Krakaw/remote-screen/releases/latest/download/remote-screen-linux-x64.zip) | `./remote-screen-linux-x64` |
 
 By default the Mac build is ad hoc signed and has no Apple notarization. Set `CODESIGN_IDENTITY` to a local signing identity when running `make dist` to sign the app with that identity. The Windows executable is unsigned. On Windows and Linux, [install SDL2 and the dependencies for your chosen mode](VIEWER.md#install). Hosting also requires [platform-specific setup](#host-setup).
 
-The [latest release](https://github.com/Krakaw/remote-screen/releases/latest) includes [SHA-256 checksums](https://github.com/Krakaw/remote-screen/releases/latest/download/SHA256SUMS.txt) for the DMG and all three ZIPs. Compare your file with the matching entry using `shasum -a 256` on macOS, `Get-FileHash` in PowerShell or `sha256sum` on Linux.
+The [latest release](https://github.com/Krakaw/remote-screen/releases/latest) includes [SHA-256 checksums](https://github.com/Krakaw/remote-screen/releases/latest/download/SHA256SUMS.txt) for the DMG, the Windows installer and all three ZIPs. Compare your file with the matching entry using `shasum -a 256` on macOS, `Get-FileHash` in PowerShell or `sha256sum` on Linux.
 
 ### Start at login
 
@@ -255,7 +257,7 @@ Leave the terminal running while you [pair your viewer](#quick-start).
 | Command | Result |
 | --- | --- |
 | `make` or `make local` | Local executable in `dist/` |
-| `make dist` | Universal macOS app and drag-to-install DMG, Windows x64 and Linux x64 binaries and three ZIPs. Requires macOS and Xcode Command Line Tools. |
+| `make dist` | Universal macOS app and drag-to-install DMG, Windows x64 and Linux x64 binaries and three ZIPs. The Windows installer needs `brew install makensis`. Requires macOS and Xcode Command Line Tools. |
 | `make all` | Both local and distribution builds |
 
 Standalone hosts look for the three ZIPs beside the executable or in its `dist/` subdirectory. Run `make dist` to refresh them. Browser pairing works without the ZIPs.

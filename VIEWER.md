@@ -7,7 +7,7 @@ Open Remote Screen on both computers. Choose **Host** on the primary computer an
 Get the [latest release](https://github.com/Krakaw/remote-screen/releases/latest) or open the host’s viewer address in a browser and select **Download desktop app** if available. Click the OS name for other systems. On macOS, open the DMG and drag Remote Screen to Applications. For ZIP downloads, extract the entire archive and keep the accompanying files together. Viewer mode does not need a virtual display driver or screen recording permission.
 
 - **macOS 13+, Apple silicon or Intel** — Open **Remote Screen.app**. Allow local network access when prompted. The bundle includes the viewer and uses system VideoToolbox and Metal. The default build is ad hoc signed and has no Apple notarization.
-- **Windows x64** — Install the complete [GStreamer MSVC x86-64 runtime](https://gstreamer.freedesktop.org/download/) version 1.22 or newer. Add its `bin` folder to PATH or set `GSTREAMER_1_0_ROOT_MSVC_X86_64` to the installation directory. Place the 64-bit `SDL2.dll` from the [SDL2 Windows runtime](https://github.com/libsdl-org/SDL/releases?q=SDL2) beside `remote-screen-windows-x64.exe`. Start the executable and choose **Viewer**. Use a fresh terminal to see startup errors.
+- **Windows x64** — The [installer](README.md#install) includes SDL2. For an extra monitor or the ZIP, install the complete [GStreamer MSVC x86-64 runtime](https://gstreamer.freedesktop.org/download/) version 1.22 or newer. Add its `bin` folder to PATH or set `GSTREAMER_1_0_ROOT_MSVC_X86_64` to the installation directory. Place the 64-bit `SDL2.dll` from the [SDL2 Windows runtime](https://github.com/libsdl-org/SDL/releases?q=SDL2) beside `remote-screen-windows-x64.exe`. Start the executable and choose **Viewer**. Use a fresh terminal to see startup errors.
 - **Linux x64** — Both modes require SDL2. For an extra monitor, also install GStreamer 1.22 or newer with the H.264 parser and decoder plugins. On Debian or Ubuntu, run the commands below as a regular desktop user. X11 and Wayland use the same viewer binary.
 
 ```sh
@@ -33,7 +33,7 @@ This mode needs the desktop app on both computers. The browser remains a display
 
 | Session | Input support |
 | --- | --- |
-| Windows | Built in, with no permission prompt. Windows blocks input to apps running as administrator unless Remote Screen also runs as administrator. The lock screen and UAC prompts need the PC’s own keyboard and pause sharing until dismissed. Windows may hide the pointer if no mouse is attached. |
+| Windows | Built in, with no permission prompt. Windows blocks input to apps running as administrator unless Remote Screen also runs as administrator. UAC prompts need the PC’s own keyboard and pause sharing until dismissed. So does the lock screen, unless you [install the unlock service](#unlock-a-windows-pc-from-the-mac). Windows may hide the pointer if no mouse is attached. |
 | X11 | Install `libxtst6`. The X server needs the XTEST extension. |
 | Wayland | Use a desktop with the Remote Desktop portal, such as GNOME with `xdg-desktop-portal-gnome`. Install `libei1` where available for precise pointer placement and edge return. Older portals may offer only relative movement. Minimal systems also need the desktop’s graphics drivers, typically `libegl1` and `libgl1`. |
 
@@ -57,6 +57,21 @@ With both apps updated, the computers remember each other. Open the apps again a
 - If Linux revokes desktop access, choose **Resume sharing** and approve the system prompt. Some Wayland desktops may ask for permission each session. If the Mac’s identity changes, verify why before unpairing and pairing again.
 
 To preselect the position, run `./remote-screen-linux-x64 viewer -input right`. Other values are `left`, `above`, `below` and `shortcut`. A plain `viewer` launch resumes a saved pairing. For an extra monitor, use `viewer -host ADDRESS` or choose **Extra monitor** after pausing. Headless input sharing is unavailable. Windows, files and clipboard contents stay on their original computer.
+
+### Unlock a Windows PC from the Mac
+
+Windows only accepts lock screen input from a system service. The Windows installer adds it if you select **Unlock this PC from a Mac**. For the ZIP, open a terminal with **Run as administrator** in the app’s folder and run:
+
+```
+.\remote-screen-windows-x64.exe unlock install
+```
+
+Pair the PC with the Mac and leave Remote Screen running. After the PC locks, control returns to the Mac and sharing reconnects within a few seconds. Switch to the PC and type your PIN or password. Sharing continues through the unlock.
+
+- While the PC is locked, anyone using the paired Mac, and any program running in your Windows account, can type on its lock screen. They still need your PIN or password.
+- The service refuses input once the PC is unlocked, so UAC prompts still need the PC’s own keyboard.
+- It cannot sign in after a restart or sign-out, because Remote Screen is not running yet. It does not send Ctrl+Alt+Del or wake a sleeping PC.
+- App updates do not replace the service. Run the installer or the install command again to update it, or `unlock uninstall` to remove it. Errors appear in Event Viewer under **Windows Logs → Application**, source **RemoteScreenUnlock**.
 
 ## Viewing controls
 

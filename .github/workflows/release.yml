@@ -52,9 +52,10 @@ jobs:
       # Each package includes the other platforms' builds for LAN downloads.
       - name: Package universal macOS, Windows x64 and Linux x64
         run: |
+          brew install makensis
           make dist
           cd dist
-          shasum -a 256 remote-screen-macos.dmg remote-screen-macos.zip remote-screen-windows-x64.zip remote-screen-linux-x64.zip > SHA256SUMS.txt
+          shasum -a 256 remote-screen-macos.dmg remote-screen-macos.zip remote-screen-windows-x64.zip remote-screen-windows-x64-setup.exe remote-screen-linux-x64.zip > SHA256SUMS.txt
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -62,6 +63,7 @@ jobs:
           path: |
             dist/remote-screen-macos.dmg
             dist/remote-screen-*.zip
+            dist/remote-screen-windows-x64-setup.exe
             dist/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
@@ -99,5 +101,5 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
             --title "Remote Screen ${GITHUB_REF_NAME#v}" --generate-notes \
-            --notes "On macOS, open the DMG and drag Remote Screen to Applications. For ZIP packages, extract all files. See the [installation guide]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_REF_NAME/README.md#install) for requirements and signing details." \
-            remote-screen-macos.dmg remote-screen-macos.zip remote-screen-windows-x64.zip remote-screen-linux-x64.zip SHA256SUMS.txt
+            --notes "On macOS, open the DMG and drag Remote Screen to Applications. On Windows, run the setup program. For ZIP packages, extract all files. See the [installation guide]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_REF_NAME/README.md#install) for requirements and signing details." \
+            remote-screen-macos.dmg remote-screen-macos.zip remote-screen-windows-x64.zip remote-screen-windows-x64-setup.exe remote-screen-linux-x64.zip SHA256SUMS.txt

@@ -32,8 +32,11 @@ import (
 	"remote-screen/internal/desktop"
 	"remote-screen/internal/discovery"
 	"remote-screen/internal/identity"
+	"remote-screen/internal/input"
 	"remote-screen/internal/privatefile"
 )
+
+//go:generate go run github.com/tc-hib/go-winres@v0.3.3 make --in windows/winres.json --arch amd64
 
 //go:embed web
 var assets embed.FS
@@ -91,8 +94,10 @@ func runApp(ctx context.Context, args []string) error {
 		return desktop.Run(ctx, args[1:], false, start)
 	case "host":
 		args = args[1:]
+	case "unlock":
+		return input.Unlock(args[1:])
 	case "help", "-help", "--help", "-h":
-		fmt.Println("Remote Screen\n\n  remote-screen                 Choose Host or Viewer\n  remote-screen host [flags]    Start the host and open its dashboard\n  remote-screen viewer [flags]  Connect to a host\n\nUse host -help or viewer -help for options. Host flags also work without a subcommand.")
+		fmt.Println("Remote Screen\n\n  remote-screen                 Choose Host or Viewer\n  remote-screen host [flags]    Start the host and open its dashboard\n  remote-screen viewer [flags]  Connect to a host\n  remote-screen unlock install  Let a paired Mac unlock this Windows PC\n\nUse host -help or viewer -help for options. Host flags also work without a subcommand.")
 		return nil
 	default:
 		if !strings.HasPrefix(args[0], "-") {
