@@ -12,22 +12,26 @@ import (
 )
 
 const (
-	portal     = "org.freedesktop.portal.Desktop"
-	desktop    = "org.freedesktop.portal.RemoteDesktop"
-	sessionAPI = "org.freedesktop.portal.Session"
-	requestAPI = "org.freedesktop.portal.Request"
+	portal       = "org.freedesktop.portal.Desktop"
+	desktop      = "org.freedesktop.portal.RemoteDesktop"
+	sessionAPI   = "org.freedesktop.portal.Session"
+	requestAPI   = "org.freedesktop.portal.Request"
+	loginAPI     = "org.freedesktop.login1"
+	sessionProps = "org.freedesktop.DBus.Properties"
 )
 
 var (
 	errPortal  = errors.New("Wayland needs a Remote Desktop portal. Check the GNOME or KDE portal installation.")
-	errRevoked = errors.New("Linux ended input access. Unlock the desktop and reconnect.")
+	errRevoked = ErrAccessEnded
 )
 
 type linuxDevice struct {
 	Device
-	bus     *dbus.Conn
-	signals chan *dbus.Signal
-	session dbus.ObjectPath
+	bus          *dbus.Conn
+	signals      chan *dbus.Signal
+	session      dbus.ObjectPath
+	login        *dbus.Conn
+	loginSignals chan *dbus.Signal
 }
 
 // Never use XTEST on Xwayland. Its X server cannot control native Wayland
@@ -48,12 +52,26 @@ func Open(ctx context.Context) (Device, error) {
 	if d.bus != nil {
 		d.signals = make(chan *dbus.Signal, 16)
 		d.bus.Signal(d.signals)
-		for _, iface := range []string{"org.freedesktop.ScreenSaver", "org.gnome.ScreenSaver"} {
+		for iface, path := range map[string]dbus.ObjectPath{
+			"org.freedesktop.ScreenSaver": "/org/freedesktop/ScreenSaver",
+			"org.gnome.ScreenSaver":       "/org/gnome/ScreenSaver",
+			"org.xfce.ScreenSaver":        "/org/xfce/ScreenSaver",
+		} {
 			if err := d.bus.AddMatchSignalContext(ctx, dbus.WithMatchInterface(iface), dbus.WithMatchMember("ActiveChanged")); err != nil {
 				d.Close()
 				return nil, errRevoked
 			}
+			// A reconnect can arrive while the screen is already locked.
+			var active bool
+			if d.bus.Object(iface, path).CallWithContext(ctx, iface+".GetActive", dbus.FlagNoAutoStart).Store(&active) == nil && active {
+				d.Close()
+				return nil, ErrLocked
+			}
 		}
+	}
+	if err := d.watchLogin(ctx); err != nil {
+		d.Close()
+		return nil, err
 	}
 	if wayland {
 		d.Device, err = d.openPortal(ctx)
@@ -64,10 +82,55 @@ func Open(ctx context.Context) (Device, error) {
 		d.Close()
 		return nil, err
 	}
+	if err := d.checkSignals(); err != nil {
+		d.Close()
+		return nil, err
+	}
 	return d, nil
 }
 
+// Desktops without a ScreenSaver service may still report locks or an
+// inactive seat through logind. Subscribe before reading the current state.
+func (d *linuxDevice) watchLogin(ctx context.Context) error {
+	bus, err := dbus.ConnectSystemBus()
+	if err != nil {
+		return nil // logind is optional, e.g. on non-systemd distributions
+	}
+	id := os.Getenv("XDG_SESSION_ID")
+	if id == "" {
+		id = "auto"
+	}
+	var path dbus.ObjectPath
+	manager := bus.Object(loginAPI, "/org/freedesktop/login1")
+	if manager.CallWithContext(ctx, loginAPI+".Manager.GetSession", 0, id).Store(&path) != nil {
+		bus.Close()
+		return ctx.Err()
+	}
+	d.login, d.loginSignals = bus, make(chan *dbus.Signal, 16)
+	bus.Signal(d.loginSignals)
+	if bus.AddMatchSignalContext(ctx, dbus.WithMatchSender(loginAPI), dbus.WithMatchObjectPath(path),
+		dbus.WithMatchInterface(sessionProps), dbus.WithMatchMember("PropertiesChanged")) != nil {
+		return errRevoked
+	}
+	var props options
+	if bus.Object(loginAPI, path).CallWithContext(ctx, sessionProps+".GetAll", 0, loginAPI+".Session").Store(&props) != nil {
+		return errRevoked
+	}
+	return checkLogin(props)
+}
+
+func checkLogin(props options) error {
+	if props["LockedHint"].Value() == true || props["Active"].Value() == false {
+		return ErrLocked
+	}
+	return nil
+}
+
 func (d *linuxDevice) Close() {
+	if d.login != nil {
+		d.login.RemoveSignal(d.loginSignals)
+		d.login.Close()
+	}
 	if d.Device != nil {
 		d.Device.Close()
 	}
@@ -80,35 +143,68 @@ func (d *linuxDevice) Close() {
 	}
 }
 
-func (d *linuxDevice) revoked(signal *dbus.Signal) bool {
+func (d *linuxDevice) signalError(signal *dbus.Signal) error {
 	if signal == nil {
-		return true
+		return errRevoked
 	}
 	switch signal.Name {
 	case sessionAPI + ".Closed":
-		return signal.Path == d.session
-	case "org.freedesktop.ScreenSaver.ActiveChanged", "org.gnome.ScreenSaver.ActiveChanged":
-		return len(signal.Body) == 1 && signal.Body[0] == true
+		if signal.Path == d.session {
+			return errRevoked
+		}
+	case "org.freedesktop.ScreenSaver.ActiveChanged", "org.gnome.ScreenSaver.ActiveChanged", "org.xfce.ScreenSaver.ActiveChanged":
+		if len(signal.Body) == 1 && signal.Body[0] == true {
+			return ErrLocked
+		}
+	case sessionProps + ".PropertiesChanged":
+		if len(signal.Body) == 3 && signal.Body[0] == loginAPI+".Session" {
+			props, _ := signal.Body[1].(options)
+			return checkLogin(props)
+		}
 	case "org.freedesktop.DBus.NameOwnerChanged":
-		return len(signal.Body) == 3 && signal.Body[0] == portal && signal.Body[1] != ""
+		if len(signal.Body) == 3 && signal.Body[0] == portal && signal.Body[1] != "" {
+			return errRevoked
+		}
 	}
-	return false
+	return nil
 }
 
-func (d *linuxDevice) Check() error {
+func (d *linuxDevice) checkSignals() error {
 	for {
 		select {
 		case sig := <-d.signals:
-			if d.revoked(sig) {
-				return errRevoked
+			if err := d.signalError(sig); err != nil {
+				return err
+			}
+		case sig := <-d.loginSignals:
+			if err := d.signalError(sig); err != nil {
+				return err
 			}
 		default:
-			if d.bus != nil && d.bus.Context().Err() != nil {
+			if d.bus != nil && d.bus.Context().Err() != nil || d.login != nil && d.login.Context().Err() != nil {
 				return errRevoked
 			}
-			return d.Device.Check()
+			return nil
 		}
 	}
+}
+
+func (d *linuxDevice) Check() error {
+	if err := d.checkSignals(); err != nil {
+		return err
+	}
+	return d.Device.Check()
+}
+
+func (d *linuxDevice) Send(e Event) error {
+	// Do not delay lock notifications until the next heartbeat. Let the
+	// receiver release held buttons and keys as the session closes.
+	if e.Type != Leave && (e.Down || e.Type != Button && e.Type != Key) {
+		if err := d.checkSignals(); err != nil {
+			return err
+		}
+	}
+	return d.Device.Send(e)
 }
 
 type options = map[string]dbus.Variant
@@ -132,9 +228,13 @@ func (d *linuxDevice) request(ctx context.Context, obj dbus.BusObject, method st
 		case <-ctx.Done():
 			d.bus.Object(portal, handle).Go(requestAPI+".Close", dbus.FlagNoReplyExpected, nil)
 			return nil, errors.New("Linux input permission cancelled or expired.")
+		case sig := <-d.loginSignals:
+			if err := d.signalError(sig); err != nil {
+				return nil, err
+			}
 		case sig := <-d.signals:
-			if d.revoked(sig) {
-				return nil, errRevoked
+			if err := d.signalError(sig); err != nil {
+				return nil, err
 			}
 			if sig.Path != handle || sig.Name != requestAPI+".Response" || len(sig.Body) != 2 {
 				continue
@@ -173,7 +273,20 @@ func (d *linuxDevice) openPortal(ctx context.Context) (Device, error) {
 		return nil, errPortal
 	}
 	const keyboardAndPointer uint32 = 3
-	_, err = d.request(ctx, obj, "SelectDevices", options{"types": dbus.MakeVariant(keyboardAndPointer)}, d.session)
+	opts := options{"types": dbus.MakeVariant(keyboardAndPointer)}
+	restore, _ := ctx.Value(portalRestoreKey{}).(portalRestore)
+	if restore.save != nil {
+		var version dbus.Variant
+		if obj.CallWithContext(ctx, sessionProps+".Get", 0, desktop, "version").Store(&version) == nil {
+			if v, _ := version.Value().(uint32); v >= 2 {
+				opts["persist_mode"] = dbus.MakeVariant(uint32(2))
+				if restore.token != "" {
+					opts["restore_token"] = dbus.MakeVariant(restore.token)
+				}
+			}
+		}
+	}
+	_, err = d.request(ctx, obj, "SelectDevices", opts, d.session)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +297,14 @@ func (d *linuxDevice) openPortal(ctx context.Context) (Device, error) {
 	devices, _ := res["devices"].Value().(uint32)
 	if devices&keyboardAndPointer != keyboardAndPointer {
 		return nil, errors.New("Allow both keyboard and pointer in the Linux sharing dialog.")
+	}
+	if _, requested := opts["persist_mode"]; requested {
+		// Restore tokens are single-use. Store only the replacement from
+		// Start, and clear any spent token when permission is session-only.
+		token, _ := res["restore_token"].Value().(string)
+		if err := restore.save(token); err != nil {
+			return nil, err
+		}
 	}
 	// EIS supplies logical monitor regions without requesting screen content.
 	// Once the portal hands out an EIS fd it forbids mixing Notify* calls.

@@ -77,3 +77,21 @@ test("input approval and focus update independently of the display list", async 
   assert.equal($("#inputSharing").hidden, true);
   assert.equal($("#online").textContent, "Host offline");
 });
+
+test("paired input stays visible and revocable while offline", async () => {
+  const {$, info, actions, refresh} = await dashboard();
+  info.Input = {ID: 11, Pending: true, Remember: true, IP: "192.168.1.2", Side: "right", Check: "001122"};
+  await refresh();
+  assert.match($("#approveInput").textContent, /Pair/);
+  assert.match($("#inputInfo").textContent, /automatically/);
+  info.Input = {ID: 11, IP: "192.168.1.2", Side: "right", Paired: true, Offline: true};
+  await refresh();
+  assert.equal($("#approveInput").hidden, true);
+  assert.equal($("#inputCheck").value, "");
+  assert.equal($("#stopInput").hidden, false);
+  assert.match($("#stopInput").textContent, /Unpair/);
+  assert.match($("#inputStatus").textContent, /Paired with Linux/);
+  assert.doesNotMatch($("#rotate").title, /stop input/);
+  await $("#stopInput").onclick();
+  assert.deepEqual(actions.pop(), {Action: "stopInput", ID: 11});
+});

@@ -43,6 +43,7 @@ type result struct {
 }
 type app struct {
 	nearby
+	login        loginSettings
 	release      update.Release
 	checking     <-chan update.Release
 	installing   <-chan error
@@ -66,6 +67,10 @@ type app struct {
 	canReceiveInput               bool
 	inputUpdates                  <-chan input.Status
 	inputState                    input.Status
+	savedInput                    *viewer.InputPair
+	forgetAfterStop, removingPair bool
+	resumeAfterStop               bool
+	unpairWake                    chan struct{}
 	conn                          viewer.Endpoint
 	ctx                           context.Context
 	stop                          context.CancelFunc
@@ -126,6 +131,7 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 		}
 	}
 	a := app{canReceiveInput: runtime.GOOS == "linux", startHost: start, win: w, options: o, ctx: ctx, dirty: true, focus: "host", painter: newPainter(), mouse: image.Pt(-1, -1)}
+	a.login.item = systemLogin
 	defer a.closeHost()
 	defer a.stopBrowsing()
 	if chooseRole {
@@ -146,6 +152,14 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 			}
 		}()
 	}
+	if a.canReceiveInput {
+		notices, cancel := context.WithCancel(ctx)
+		defer cancel()
+		a.unpairWake = make(chan struct{}, 1)
+		go viewer.DeliverUnpairs(notices, a.unpairWake)
+	}
+	a.restorePair(chooseRole)
+	w.ShowOnLaunch(o.startMinimized, a.phase == hosting)
 	if o.host != "" {
 		a.focus = "code"
 	}
@@ -164,8 +178,8 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 	previousWall := time.Now().UnixMilli()
 	for ctx.Err() == nil {
 		nowWall := time.Now().UnixMilli()
-		if nowWall-previousWall > 10000 && a.phase >= probing && a.phase <= sharing {
-			a.disconnect("Session suspended. Pair again to reconnect.")
+		if nowWall-previousWall > 10000 {
+			a.suspend()
 		}
 		previousWall = nowWall
 		for i := 0; i < 64; i++ {
@@ -198,6 +212,11 @@ func window(ctx context.Context, o options, chooseRole bool, start StartHost) er
 			}
 		case state := <-a.inputUpdates:
 			a.inputState, a.dirty = state, true
+			if state.Paired {
+				a.code, a.pin = "", ""
+				a.conn.Host = state.IP
+				a.host = "https://" + state.IP
+			}
 		case r := <-a.done:
 			a.finish(r)
 		default:
@@ -285,6 +304,10 @@ func (a *app) show() {
 	a.dirty = true
 }
 func (a *app) start() {
+	if a.side != "" && a.savedInput != nil {
+		a.resumePair()
+		return
+	}
 	host, code, err := viewer.ParseAddress(a.host)
 	if err != nil {
 		a.status = err.Error()
@@ -323,9 +346,15 @@ func (a *app) connect(pin string) {
 		updates := make(chan input.Status, 1)
 		a.inputUpdates = updates
 		endpoint := a.conn
+		var saved *viewer.InputPair
+		if a.savedInput != nil {
+			p := *a.savedInput
+			p.Side, p.SwapCommand = a.side, a.swapCommand
+			saved = &p
+		}
 		go func() {
 			req := input.Request{Code: o.code, Side: o.side, SwapCommand: o.swapCommand}
-			err := viewer.ShareInput(ctx, endpoint, o.pin, req, input.Open, func(s input.Status) {
+			err := viewer.MaintainInput(ctx, endpoint, o.pin, req, saved, input.Open, func(s input.Status) {
 				// A busy or minimized UI must not delay Linux input or cleanup.
 				select {
 				case <-updates:
@@ -345,6 +374,12 @@ func (a *app) finish(r result) {
 	a.stop()
 	a.done = nil
 	a.stop = nil
+	if a.canReceiveInput && (a.inputUpdates != nil || a.removingPair) {
+		a.loadPair()
+		if a.savedInput != nil || a.inputState.Paired {
+			a.code, a.pin = "", ""
+		}
+	}
 	a.inputUpdates = nil
 	a.inputState = input.Status{}
 	a.dirty = true
@@ -355,6 +390,24 @@ func (a *app) finish(r result) {
 	}
 	if a.phase == disconnecting {
 		a.phase = setup
+		if a.resumeAfterStop {
+			a.resumeAfterStop = false
+			if a.savedInput != nil {
+				a.resumePair()
+			}
+		} else if a.forgetAfterStop {
+			a.forgetAfterStop = false
+			a.unpair()
+		} else if a.removingPair {
+			a.removingPair = false
+			select {
+			case a.unpairWake <- struct{}{}:
+			default:
+			}
+			if r.err != nil {
+				a.status = r.err.Error()
+			}
+		}
 		return
 	}
 	if r.err != nil {
@@ -374,6 +427,16 @@ func (a *app) finish(r result) {
 		a.connect(a.pin)
 	}
 }
+func (a *app) suspend() {
+	if a.phase == sharing && a.inputState.Paired {
+		// Tear down any held input before reconnecting with local focus.
+		a.resumeAfterStop = true
+		a.disconnect("")
+	} else if a.phase >= probing && a.phase <= sharing {
+		a.disconnect("Session suspended. Pair again to reconnect.")
+	}
+}
+
 func (a *app) disconnect(message string) {
 	a.show()
 	if a.done != nil {
@@ -396,9 +459,7 @@ func (a *app) hit(p image.Point) string {
 }
 func (a *app) handle(e platform.Event) {
 	if e.Kind == "sleep" {
-		if a.phase >= probing && a.phase <= sharing {
-			a.disconnect("Session suspended. Pair again to reconnect.")
-		}
+		a.suspend()
 		a.dirty = true
 		return
 	}
@@ -425,8 +486,7 @@ func (a *app) handle(e platform.Event) {
 		key = strings.ToLower(key)
 	}
 	a.dirty = true
-	if key == "settings" && (e.Kind == "click" || e.Kind == "key") && ShowSettings != nil && !a.installed && a.installing == nil {
-		ShowSettings()
+	if a.handleSettings(e, key) {
 		return
 	}
 	if a.phase == watching {
@@ -464,6 +524,13 @@ func (a *app) handle(e platform.Event) {
 		a.back()
 		return
 	}
+	if key == "unpair" && e.Kind == "click" && (a.phase == sharing && a.inputState.Paired || a.phase == setup && a.savedInput != nil && a.side != "") {
+		a.unpair()
+		return
+	}
+	if a.phase == disconnecting {
+		return
+	}
 	if key == "cancel" || key == "escape" {
 		a.disconnect("")
 		return
@@ -475,6 +542,9 @@ func (a *app) handle(e platform.Event) {
 		return
 	}
 	if a.phase != setup {
+		return
+	}
+	if a.side != "" && a.savedInput != nil && e.Kind != "click" {
 		return
 	}
 	if e.Kind == "click" && a.pickNearby(key) {
@@ -556,6 +626,9 @@ func (a *app) handle(e platform.Event) {
 				a.side = ""
 			} else if a.side == "" {
 				a.side = input.Right
+				if p := a.savedInput; p != nil {
+					a.side, a.swapCommand = p.Side, p.SwapCommand
+				}
 			}
 			a.status = ""
 		}

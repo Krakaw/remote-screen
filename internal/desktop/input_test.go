@@ -2,11 +2,13 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"image"
 	"strings"
 	"testing"
 
 	"remote-screen/internal/input"
+	"remote-screen/internal/privatefile"
 	"remote-screen/internal/viewer"
 	"remote-screen/internal/viewer/platform"
 )
@@ -118,5 +120,95 @@ func TestInputControls(t *testing.T) {
 	click("stopHost")
 	if a.phase != confirmStop {
 		t.Fatal("shutdown ignored the input session")
+	}
+}
+
+func TestPairedViewerControls(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA"} {
+		t.Setenv(name, dir)
+	}
+	pair := viewer.InputPair{Address: "127.0.0.1:8484", HostKey: strings.Repeat("ab", 32),
+		Side: input.Above, SwapCommand: true, Seed: make([]byte, 32)}
+	path, err := privatefile.Path("Remote Screen Viewer", "input-mac.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(pair)
+	if err := privatefile.Create(path, data); err != nil {
+		t.Fatal(err)
+	}
+
+	// Cancel networking to exercise only the window lifecycle.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	a := &app{canReceiveInput: true, ctx: ctx, painter: newPainter(), options: options{index: 3}, screen: image.Pt(540, 510), scale: 1}
+	a.host = "https://127.0.0.1:8484"
+	a.restorePair(false)
+	if a.phase != setup || a.done != nil || a.side != "" {
+		t.Fatal("paired viewer intercepted explicit display launch")
+	}
+	a.host = ""
+	a.restorePair(false)
+	if a.phase != sharing || a.side != pair.Side || !a.swapCommand || !a.inputState.Paired ||
+		a.code != "" || a.pin != "" || a.inputState.Pending {
+		t.Fatal("saved input was not restored")
+	}
+	check := func(names ...string) {
+		t.Helper()
+		for _, scale := range []int{1, 2} {
+			a.screen, a.scale = image.Pt(540*scale, 510*scale), float64(scale)
+			img := a.paint()
+			for _, name := range names {
+				if a.boxes[name].Empty() {
+					t.Fatal("missing", name)
+				}
+			}
+			for id, rect := range a.boxes {
+				if !rect.In(img.Bounds()) || a.hit(rect.Min.Add(rect.Size().Div(2))) != id {
+					t.Fatal("bad paired control", id)
+				}
+				if id == "host" || id == "code" || id == "approve" {
+					t.Fatal("offered another pairing", id)
+				}
+			}
+		}
+	}
+	click := func(name string) {
+		b := a.boxes[name]
+		p := b.Min.Add(b.Size().Div(2))
+		a.handle(platform.Event{Kind: "click", X: p.X, Y: p.Y})
+	}
+	check("cancel", "unpair")
+	a.inputState.Ready, a.inputState.Offline = true, false
+	check("cancel", "unpair")
+	a.handle(platform.Event{Kind: "sleep"})
+	a.finish(<-a.done)
+	if a.phase != sharing || !a.inputState.Paired || a.inputState.Remote {
+		t.Fatal("sleep forgot the pairing or remote focus was retained")
+	}
+	a.handle(platform.Event{Kind: "key", Text: "escape"})
+	a.finish(<-a.done)
+	if a.savedInput == nil || a.phase != setup {
+		t.Fatal("pause removed saved pairing")
+	}
+	check("unpair", "connect", "displayOption", "swapCommand", "left", "right")
+	click("connect")
+	if a.phase != sharing || !a.inputState.Paired {
+		t.Fatal("resume asked for a code")
+	}
+	check("cancel", "unpair")
+	click("unpair")
+	a.finish(<-a.done)
+	if a.phase != disconnecting || !a.removingPair {
+		t.Fatal("unpair did not wait for device cleanup")
+	}
+	a.finish(<-a.done)
+	if p, err := viewer.LoadInputPair(); p != nil || err != nil || a.phase != setup || a.savedInput != nil {
+		t.Fatal("unpair did not clear trust")
+	}
+	a.paint()
+	if a.boxes["code"].Empty() || !a.boxes["unpair"].Empty() {
+		t.Fatal("could not pair again")
 	}
 }

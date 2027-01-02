@@ -1,0 +1,112 @@
+package input
+
+import (
+	"crypto/ed25519"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+
+	"remote-screen/internal/privatefile"
+)
+
+const (
+	Pair     = "pair"
+	Resume   = "resume"
+	Unpair   = "unpair"
+	Saved    = "saved"
+	Paired   = "paired"
+	Unpaired = "unpaired"
+)
+
+// Pair and Resume proofs are valid only for this TLS connection, purpose
+// and position. Revocation is deliberately deliverable after a network
+// outage and destruction of the viewer key. It can only remove that key,
+// which is generated afresh for each approved pairing.
+func (r Request) binding(state *tls.ConnectionState) ([]byte, error) {
+	if !ValidSide(r.Side) {
+		return nil, ErrProtocol
+	}
+	if r.Action == Unpair {
+		return []byte("Remote Screen input v1: revoke this key/" + r.Side), nil
+	}
+	if state == nil || (r.Action != Pair && r.Action != Resume) {
+		return nil, ErrProtocol
+	}
+	return state.ExportKeyingMaterial("EXPORTER-Remote-Screen-Input-v1", []byte(r.Action+"/"+r.Side), 32)
+}
+
+func (r *Request) Sign(state *tls.ConnectionState, key ed25519.PrivateKey) error {
+	if len(key) != ed25519.PrivateKeySize {
+		return ErrProtocol
+	}
+	data, err := r.binding(state)
+	if err != nil {
+		return err
+	}
+	r.PublicKey = key.Public().(ed25519.PublicKey)
+	r.Proof = ed25519.Sign(key, data)
+	return nil
+}
+
+func (r Request) Authentic(state *tls.ConnectionState) bool {
+	if len(r.PublicKey) != ed25519.PublicKeySize || len(r.Proof) != ed25519.SignatureSize {
+		return false
+	}
+	data, err := r.binding(state)
+	return err == nil && ed25519.Verify(r.PublicKey, data, r.Proof)
+}
+
+// HostPair contains only the viewer's public key. The address is for display.
+type HostPair struct {
+	PublicKey []byte
+	IP, Side  string
+}
+
+func hostPairPath() (string, error) {
+	return privatefile.Path("Remote Screen", "input-viewer.json")
+}
+
+func LoadHostPair() (*HostPair, error) {
+	path, err := hostPairPath()
+	if err != nil {
+		return nil, err
+	}
+	data, err := privatefile.Read(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var p HostPair
+	if json.Unmarshal(data, &p) != nil || len(p.PublicKey) != ed25519.PublicKeySize ||
+		!ValidSide(p.Side) || net.ParseIP(p.IP) == nil {
+		return nil, errors.New("invalid saved input viewer")
+	}
+	return &p, nil
+}
+
+func (p HostPair) Save() error {
+	path, err := hostPairPath()
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return privatefile.Create(path, data)
+}
+
+func ForgetHostPair() error {
+	path, err := hostPairPath()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}

@@ -6,6 +6,7 @@ package platform
 #cgo CFLAGS: -x objective-c -fobjc-arc
 #cgo LDFLAGS: -framework AppKit -framework Metal -framework QuartzCore -framework CoreVideo -framework CoreGraphics
 int openWindow(void);
+void showOnLaunch(int hosting);
 void closeWindow(void);
 int nextEvent(char *text,int *x,int *y);
 double monitorSize(int *w,int *h);
@@ -37,6 +38,9 @@ func OpenWindow() (*Window, error) {
 		return nil, errors.New("Cannot initialize a Metal window")
 	}
 	return &Window{}, nil
+}
+func (*Window) ShowOnLaunch(_, hosting bool) {
+	C.showOnLaunch(boolean(hosting))
 }
 func (*Window) PresentationDelay() time.Duration {
 	return time.Duration(float64(C.presentationDelay()) * float64(time.Second))

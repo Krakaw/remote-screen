@@ -7,6 +7,7 @@ typedef struct {
 
 enum { RSMove, RSButton, RSKey, RSScroll, RSToggle, RSCapsLock };
 enum { RSPass, RSConsume, RSEnter, RSLeave, RSFail };
+enum { RSTapStopped, RSTapRunning, RSCursorError };
 
 int rsInputPermission(void);
 int rsSessionAvailable(void);

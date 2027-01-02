@@ -8,10 +8,23 @@
 
 static BOOL quitting, sleeping, cursorHidden, fullscreen;
 
+static BOOL loginLaunch(NSAppleEventDescriptor *event) {
+    return event.eventID == kAEOpenApplication &&
+        ([event paramDescriptorForKeyword:keyAEPropData].enumCodeValue == keyAELaunchedAsLogInItem ||
+         [event paramDescriptorForKeyword:keyAELaunchedAsLogInItem].booleanValue);
+}
+
 int isFullscreen(void) { return fullscreen; }
 @interface ScreenDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@property BOOL quietLogin;
 @end
 @implementation ScreenDelegate
+- (void)applicationDidFinishLaunching:(NSNotification *)note {
+    NSAppleEventDescriptor *event = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+    self.quietLogin = loginLaunch(event) &&
+        [NSUserDefaults.standardUserDefaults boolForKey:@"StartPairedInMenuBar"];
+}
+
 // Wait for the actual content bounds after AppKit's animation, including
 // fullscreen entered via the green window button or a system shortcut.
 - (void)windowDidEnterFullScreen:(NSNotification *)note { fullscreen = YES; }
@@ -77,6 +90,7 @@ int openWindow(void) {
                                           backing:NSBackingStoreBuffered
                                             defer:NO];
         window.delegate = delegate;
+        window.identifier = @"RemoteScreenDesktop";
         window.title = @"Remote Screen";
         window.releasedWhenClosed = NO;
         window.acceptsMouseMovedEvents = YES;
@@ -108,9 +122,20 @@ int openWindow(void) {
         pointer.hidden = YES;
         controls = layer();
         [window center];
+        return 1;
+    }
+}
+
+// Do not activate a login item over the user's other windows. Only hide a
+// paired host once its menu is installed and can bring the window back.
+void showOnLaunch(int hosting) {
+    @autoreleasepool {
+        if (hosting && delegate.quietLogin && window.delegate != delegate) {
+            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+            return;
+        }
         [window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
-        return 1;
     }
 }
 

@@ -22,8 +22,12 @@ const (
 )
 
 type Request struct {
-	Code, Side  string
-	SwapCommand bool `json:"-"` // local Linux preference, never supplied by the host
+	Code        string `json:",omitempty"`
+	Side        string
+	Action      string `json:",omitempty"`
+	PublicKey   []byte `json:",omitempty"`
+	Proof       []byte `json:",omitempty"`
+	SwapCommand bool   `json:"-"` // local Linux preference, never supplied by the host
 }
 
 func ValidSide(side string) bool {
@@ -74,6 +78,7 @@ type Status struct {
 	ID                               int
 	IP, Side, Check, Error           string
 	Pending, Ready, Remote, Relative bool
+	Remember, Paired, Offline        bool
 }
 
 func Write(c *websocket.Conn, e Event) error {
@@ -103,6 +108,9 @@ func Read(ctx context.Context, cancel context.CancelFunc, c *websocket.Conn) <-c
 	return ch
 }
 
+var ErrLocked = errors.New("Unlock the Linux desktop to resume sharing.")
+var ErrAccessEnded = errors.New("Linux ended input access. Resume sharing to request access again.")
+
 var ErrProtocol = errors.New("Unexpected input message. Update both desktop apps and reconnect.")
 
 // A Device is confined to the receiver goroutine. Check polls for revoked
@@ -115,6 +123,18 @@ type Device interface {
 }
 
 type OpenDevice func(context.Context) (Device, error)
+
+// WithPortalRestore lets the Linux portal renew a grant for this pairing.
+// The token never travels over the sharing connection.
+type portalRestore struct {
+	token string
+	save  func(string) error
+}
+type portalRestoreKey struct{}
+
+func WithPortalRestore(ctx context.Context, token string, save func(string) error) context.Context {
+	return context.WithValue(ctx, portalRestoreKey{}, portalRestore{token, save})
+}
 
 // Receiver validates the focus and press/release sequence before delivering
 // anything to the desktop. Only keys pressed by this session are released.

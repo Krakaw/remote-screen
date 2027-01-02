@@ -195,13 +195,24 @@ func (a *app) paint() *image.RGBA {
 	x, y := (w-cardW)/2, (h-468)/2
 	xdraw.CatmullRom.Scale(p.img, p.rect(x, y+2, 32, 32), p.logo, p.logo.Bounds(), draw.Over, nil)
 	p.text(x+42, y+26, -19, ink, "Remote Screen")
-	if a.phase == choose && ShowSettings != nil && !a.installed && a.installing == nil {
-		p.button("settings", x+cardW-114, y, 114, 34, "Settings…", ink, 0xeceae4)
-	} else if a.phase == setup {
-		p.button("back", x+cardW-130, y, 130, 34, "‹  Switch role", ink, 0xeceae4)
-	} else if a.phase == hosting || a.phase == confirmStop {
-		label := fmt.Sprintf("%d of 4 displays connected", a.info.Connected)
-		p.text(x+cardW-p.measure(14, label), y+24, 14, muted, label)
+	if a.login.open {
+		// Keep Done away from Unpair and the other live session controls.
+		p.button("doneSettings", x+cardW-105, y, 105, 34, "Done", white, orange)
+	} else {
+		right := x + cardW
+		if a.canOpenSettings() {
+			p.button("settings", right-105, y, 105, 34, "Settings…", ink, 0xeceae4)
+			right -= 115
+		}
+		if a.phase == setup {
+			p.button("back", right-130, y, 130, 34, "‹  Switch role", ink, 0xeceae4)
+		} else if a.phase == hosting || a.phase == confirmStop {
+			label := fmt.Sprintf("%d of 4 displays connected", a.info.Connected)
+			if right-x < 400 {
+				label = fmt.Sprintf("%d of 4 displays", a.info.Connected)
+			}
+			p.text(right-p.measure(14, label), y+24, 14, muted, label)
+		}
 	}
 	y += 54
 	p.box(x, y+4, cardW, 416, 21, 0xefede7)
@@ -230,7 +241,11 @@ func (a *app) paint() *image.RGBA {
 	} else {
 		x += (cardW - 444) / 2
 	}
-	p.form(x+30, y+46, 384)
+	if a.login.open {
+		p.loginForm(x+30, y+46, 384)
+	} else {
+		p.form(x+30, y+46, 384)
+	}
 	return p.img
 }
 
@@ -306,12 +321,18 @@ func (p *painter) form(x, y, w int) {
 		} else {
 			p.text(x, y, -25, ink, "Connect a display")
 		}
-		p.field("host", x, y+38, w, "Viewer address", p.host, "https://192.168.1.20:8484")
-		code := p.code
-		if len(code) > 4 {
-			code = code[:4] + " " + code[4:]
+		paired := p.side != "" && p.savedInput != nil
+		if paired {
+			p.text(x, y+49, -21, ink, "Paired with the Mac")
+			p.text(x, y+80, 15, muted, p.clip(p.savedInput.Address, 15, w))
+		} else {
+			p.field("host", x, y+38, w, "Viewer address", p.host, "https://192.168.1.20:8484")
+			code := p.code
+			if len(code) > 4 {
+				code = code[:4] + " " + code[4:]
+			}
+			p.field("code", x, y+118, 146, "Pairing code", code, "0000 0000")
 		}
-		p.field("code", x, y+118, 146, "Pairing code", code, "0000 0000")
 		setting := "Display resolution"
 		if p.side != "" {
 			setting = "Position relative to Mac"
@@ -329,16 +350,22 @@ func (p *painter) form(x, y, w int) {
 		enabled := protocol.Modes[p.index].Width >= 2560
 		action := "Connect display"
 		if p.side != "" {
-			action = "Request sharing"
-			p.text(x, y+194, 14, ink, "Allow this Mac to control your Linux desktop.")
+			action = "Pair and share"
+			p.text(x, y+194, 14, ink, "Share with this Mac until you unpair on either device.")
 			p.check("swapCommand", x, y+201, w, p.swapCommand, "Swap Command and Control on Linux")
 		} else if enabled {
 			p.check("retina", x, y+193, w, p.retina, "Larger Mac text and controls (2×)")
 		} else {
 			p.text(x, y+207, 13, muted, "Full screen adjusts automatically with a Mac host.")
 		}
-		p.button("connect", x, y+231, w, 47, action, white, orange)
-		p.nearbyControls(x, y+286, w)
+		if paired {
+			p.button("unpair", x, y+231, 112, 47, "Unpair", ink, paper)
+			p.button("connect", x+124, y+231, w-124, 47, "Resume sharing", white, orange)
+			p.text(x, y+308, 14, muted, "Sharing is paused. Your pairing is saved.")
+		} else {
+			p.button("connect", x, y+231, w, 47, action, white, orange)
+			p.nearbyControls(x, y+286, w)
+		}
 		if p.status != "" {
 			p.message(x, y+341, w)
 		}
@@ -350,7 +377,11 @@ func (p *painter) form(x, y, w int) {
 		p.text(x, y+74, 14, muted, "Compare this SHA-256 fingerprint with the one")
 		p.text(x, y+94, 14, muted, "on the host before sending your code.")
 		p.fingerprint(x, y+113, w, p.conn.Fingerprint)
-		p.text(x, y+253, 13, muted, "Approval only applies to this connection.")
+		help := "Approval only applies to this connection."
+		if p.side != "" {
+			help = "Pairing saves this Mac for automatic reconnection."
+		}
+		p.text(x, y+253, 13, muted, help)
 		// Keep approval outside the preceding Connect button's hit area.
 		p.button("cancel", x, y+286, 98, 46, "Cancel", ink, paper)
 		p.button("approve", x+110, y+286, w-110, 46, "Fingerprint matches", white, orange)

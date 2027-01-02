@@ -62,9 +62,21 @@ func (p *painter) viewerInput(x, y, w int) {
 	case s.Pending:
 		title = "Check the request on the Mac"
 		p.text(x, y+98, 15, ink, "Compare this number with the Mac’s host window")
-		p.text(x, y+121, 15, ink, "or dashboard before approving the request.")
+		if s.Remember {
+			p.text(x, y+121, 15, ink, "to pair once and reconnect automatically.")
+		} else {
+			p.text(x, y+121, 15, ink, "or dashboard before approving the request.")
+		}
 		p.box(x, y+150, w, 71, 10, paper)
 		p.text(x+(w-p.measure(-30, s.Check))/2, y+196, -30, ink, s.Check)
+	case s.Paired && s.Offline:
+		title = "Reconnecting to the Mac…"
+		p.text(x, y+105, -18, ink, "Your pairing is saved.")
+		p.text(x, y+136, 15, ink, "Sharing resumes when both devices are ready.")
+		p.text(x, y+160, 15, ink, "Control will start on the Mac.")
+		if s.Error != "" {
+			p.messageText(x, y+215, w, s.Error)
+		}
 	case s.Ready:
 		title, action = "Sharing mouse and keyboard", "Stop sharing"
 		p.inputFocus(x, y+81, w, s)
@@ -76,7 +88,12 @@ func (p *painter) viewerInput(x, y, w int) {
 	}
 	p.text(x, y+11, -23, ink, title)
 	p.text(x, y+48, 15, muted, p.clip(p.conn.Host, 15, w))
-	p.button("cancel", x, y+279, w, 46, action, white, orange)
+	if s.Paired {
+		p.button("unpair", x, y+279, 112, 46, "Unpair", ink, paper)
+		p.button("cancel", x+124, y+279, w-124, 46, "Pause sharing", white, orange)
+	} else {
+		p.button("cancel", x, y+279, w, 46, action, white, orange)
+	}
 }
 
 func (p *painter) hostInput(x, y, w int) {
@@ -84,16 +101,36 @@ func (p *painter) hostInput(x, y, w int) {
 	title := "Sharing mouse and keyboard"
 	if s.Pending {
 		title = "Share with Linux?"
+		if s.Remember {
+			title = "Pair with Linux?"
+		}
+	} else if s.Offline {
+		title = "Paired with Linux"
 	}
 	p.text(x, y+11, -23, ink, title)
 	p.text(x, y+49, 15, muted, s.IP+"   ·   "+sideName(s.Side))
 	if s.Pending {
-		p.text(x, y+83, 14, ink, "When you switch, Linux receives your keystrokes")
-		p.text(x, y+104, 14, ink, "and clicks. Check this number on Linux first.")
+		if s.Remember {
+			p.text(x, y+83, 14, ink, "Allow input on this PC when you switch. It will")
+			p.text(x, y+104, 14, ink, "reconnect automatically until either side unpairs.")
+		} else {
+			p.text(x, y+83, 14, ink, "When you switch, Linux receives your keystrokes")
+			p.text(x, y+104, 14, ink, "and clicks. Check this number on Linux first.")
+		}
 		p.box(x, y+121, w, 59, 10, paper)
 		p.text(x+(w-p.measure(-30, s.Check))/2, y+160, -30, ink, s.Check)
 		p.button("stopInput", x, y+198, 106, 46, "Decline", ink, paper)
-		p.button("approveInput", x+118, y+198, w-118, 46, "Numbers match · Allow", white, orange)
+		label := "Numbers match · Allow"
+		if s.Remember {
+			label = "Numbers match · Pair"
+		}
+		p.button("approveInput", x+118, y+198, w-118, 46, label, white, orange)
+	} else if s.Offline {
+		p.text(x, y+104, -17, ink, "Waiting for the Linux viewer")
+		p.text(x, y+132, 14, ink, "It can reconnect without another code.")
+		if s.Error != "" {
+			p.messageText(x, y+174, w, s.Error)
+		}
 	} else if s.Ready {
 		p.inputFocus(x, y+80, w, s)
 	} else {
@@ -102,7 +139,11 @@ func (p *painter) hostInput(x, y, w int) {
 		p.text(x, y+165, 14, muted, "on the Mac if prompted.")
 	}
 	if !s.Pending {
-		p.button("stopInput", x, y+226, w, 43, "Stop sharing", white, orange)
+		label := "Stop sharing"
+		if s.Paired {
+			label = "Unpair Linux viewer"
+		}
+		p.button("stopInput", x, y+226, w, 43, label, white, orange)
 	}
 	p.button("dashboard", x, y+280, 202, 43, "Open dashboard", ink, paper)
 	p.button("stopHost", x+214, y+280, w-214, 43, "Stop hosting", ink, paper)

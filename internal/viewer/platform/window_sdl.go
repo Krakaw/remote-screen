@@ -49,6 +49,7 @@ type sdlAPI struct {
 	create                                           func(string, int32, int32, int32, int32, uint32) uintptr
 	renderer                                         func(uintptr, int32, uint32) uintptr
 	minimum                                          func(uintptr, int32, int32)
+	minimize                                         func(uintptr)
 	output                                           func(uintptr, *int32, *int32) int32
 	size                                             func(uintptr, *int32, *int32)
 	screen                                           func(uintptr, uint32) int32
@@ -81,7 +82,7 @@ func loadSDL() (api *sdlAPI, err error) {
 	for name, ptr := range map[string]any{
 		"GetCurrentVideoDriver": &a.videoDriver, "LoadObject": &a.loadObject, "UnloadObject": &a.unloadObject,
 		"GetWindowDisplayIndex": &a.displayIndex, "GetCurrentDisplayMode": &a.displayMode, "SetMainReady": &a.ready, "Init": &a.init, "Quit": &a.quit, "SetHint": &a.hint, "GetError": &a.errorText,
-		"CreateWindow": &a.create, "CreateRenderer": &a.renderer, "SetWindowMinimumSize": &a.minimum,
+		"CreateWindow": &a.create, "CreateRenderer": &a.renderer, "SetWindowMinimumSize": &a.minimum, "MinimizeWindow": &a.minimize,
 		"GetRendererOutputSize": &a.output, "GetWindowSize": &a.size, "SetWindowFullscreen": &a.screen,
 		"ShowCursor": &a.cursor, "PollEvent": &a.poll, "StartTextInput": &a.startText, "StopTextInput": &a.stopText,
 		"GetClipboardText": &a.clipboard, "free": &a.free, "CreateTexture": &a.texture, "SetTextureBlendMode": &a.blend,
@@ -173,6 +174,12 @@ func OpenWindow() (*Window, error) {
 		return nil, err
 	}
 	return w, nil
+}
+
+func (w *Window) ShowOnLaunch(minimized, _ bool) {
+	if minimized {
+		w.minimize(w.window)
+	}
 }
 
 func (w *Window) makeArrow() error {
@@ -267,7 +274,7 @@ func (w *Window) Next() (Event, bool) {
 			switch b[12] {
 			case 14:
 				return Event{Kind: "quit"}, true
-			case 3, 5, 6, 9, 18:
+			case 3, 5, 6, 9, 12, 18:
 				return Event{Kind: "refresh"}, true
 			case 11:
 				w.cursor(1)
@@ -276,6 +283,9 @@ func (w *Window) Next() (Event, bool) {
 			key := binary.LittleEndian.Uint32(b[20:])
 			mod := binary.LittleEndian.Uint16(b[24:])
 			if mod&0x0cc0 != 0 {
+				if key == ',' && b[13] == 0 {
+					return Event{Kind: "key", Text: "settings"}, true
+				}
 				if key == 'v' {
 					return Event{Kind: "paste", Text: w.paste()}, true
 				}

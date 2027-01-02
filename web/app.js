@@ -57,7 +57,8 @@ function dashboard(info) {
     stop.hidden = !s.ID;
     check.hidden = !s.Pending;
     check.value = s.Pending ? s.Check : "";
-    stop.textContent = s.Pending ? "Decline" : "Stop sharing";
+    stop.textContent = s.Pending ? "Decline" : s.Paired ? "Unpair Linux viewer" : "Stop sharing";
+    approve.textContent = s.Remember ? "Numbers match · Pair" : "Numbers match · Allow";
     stop.onclick = () => control("stopInput", s.ID);
     approve.onclick = () => control("approveInput", s.ID);
     if (!s.ID) {
@@ -68,13 +69,18 @@ function dashboard(info) {
     const position = {right:"Right",left:"Left",above:"Above",below:"Below",shortcut:"Shortcut only"}[s.Side];
     if (s.Pending) {
       status.textContent = "Share with " + s.IP + "? · " + position;
-      details.textContent = "Check this number on Linux. When you switch, your clicks and keystrokes will go to that computer.";
+      details.textContent = s.Remember ?
+        "Compare this number on Linux. This viewer will reconnect automatically until either side unpairs. It receives your clicks and keystrokes when you switch." :
+        "Check this number on Linux. When you switch, your clicks and keystrokes will go to that computer.";
+    } else if (s.Offline) {
+      status.textContent = "Paired with Linux · " + s.IP + " · " + position;
+      details.textContent = s.Error || "Waiting for the paired Linux viewer. It can reconnect without another code.";
     } else {
       status.textContent = (s.Ready ? (s.Remote ? "Controlling Linux" : "Controlling the Mac") : "Waiting for permissions") +
         " · " + s.IP + " · " + position;
-      details.textContent = s.Ready ?
+      details.textContent = s.Error || (s.Ready ?
         "Press Ctrl + Option + Space on the Mac to switch." + (s.Relative ? " Use this shortcut to return from Linux." : "") :
-        "Allow remote interaction on Linux and Accessibility on the Mac if prompted.";
+        "Allow remote interaction on Linux and Accessibility on the Mac if prompted.");
     }
   }
   let previous, revision = 0;
@@ -84,7 +90,7 @@ function dashboard(info) {
     code = data.Code;
     $("#code").value = data.Code.slice(0, 4) + " " + data.Code.slice(4);
     $("#inputSharing").hidden = !data.InputSharing;
-    $("#rotate").title = data.Input?.ID ? "Generate a new code and stop input sharing" : "Generate a new code";
+    $("#rotate").title = data.Input?.ID && !data.Input.Paired ? "Generate a new code and stop input sharing" : "Generate a new code";
     if (data.InputSharing) renderInput(data.Input);
     const current = JSON.stringify(data.Displays);
     if (previous === current) return;

@@ -33,7 +33,19 @@ func macScreens() []image.Rectangle {
 	return screens
 }
 
-var errPermission = errors.New("Allow Remote Screen in Mac Privacy & Security → Accessibility, then reconnect.")
+var errPermission = errors.New("Allow Remote Screen in Mac Privacy & Security → Accessibility or Device Control and Data Access.")
+
+// Keep the hidden pointer clear of the Dock, menu bar and hot corners. Stay
+// on the display we left, and avoid a large warp when switching by shortcut.
+func parkPoint(home image.Point, displays []image.Rectangle) image.Point {
+	for _, b := range displays {
+		if home.In(b) {
+			b = b.Inset(min(160, (min(b.Dx(), b.Dy())-1)/2))
+			return image.Pt(max(b.Min.X, min(home.X, b.Max.X-1)), max(b.Min.Y, min(home.Y, b.Max.Y-1)))
+		}
+	}
+	return home
+}
 
 // Capture owns its own run loop. The main thread can be running AppKit, the
 // shared role picker, or a command-line host with no AppKit loop at all.
@@ -63,16 +75,19 @@ func Capture(ctx context.Context, side string, screen Screen, send func(Event) b
 	r.emit(Event{Type: Ready})
 	last := time.Now().UnixMilli()
 	for ctx.Err() == nil && !r.failed {
-		if C.rsRunTap(tap) == 0 {
+		switch C.rsRunTap(tap) {
+		case C.RSCursorError:
+			return errors.New("macOS couldn't hold the Mac pointer in place. Reconnect to share again.")
+		case C.RSTapStopped:
 			return errors.New("macOS stopped input sharing. Check input permissions and reconnect.")
 		}
 		now := time.Now().UnixMilli()
 		if now-last >= 200 || now < last {
 			if now-last >= 1000 || now < last || C.rsSessionAvailable() == 0 {
-				return errors.New("Mac suspended, locked or using secure input. Reconnect to share again.")
+				return errors.New("Mac suspended, locked or using secure input.")
 			}
 			if !slices.Equal(r.displays, macScreens()) {
-				return errors.New("Mac display layout changed. Reconnect to share again.")
+				return errors.New("Mac display layout changed.")
 			}
 			last = now
 		}
@@ -111,6 +126,8 @@ func routeMacInput(handle C.uintptr_t, m *C.RSMotion) C.int {
 	case r.failed:
 		return C.RSFail
 	case !wasRemote && r.remote:
+		park := parkPoint(r.home, r.displays)
+		m.x, m.y = C.int(park.X), C.int(park.Y)
 		return C.RSEnter
 	case wasRemote && !r.remote:
 		m.x, m.y = C.int(r.home.X), C.int(r.home.Y)

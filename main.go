@@ -31,6 +31,8 @@ import (
 
 	"remote-screen/internal/desktop"
 	"remote-screen/internal/discovery"
+	"remote-screen/internal/input"
+	"remote-screen/internal/privatefile"
 )
 
 //go:embed web
@@ -44,6 +46,7 @@ type settings struct {
 	LiveResize   bool
 	HEVC         bool
 	InputSharing bool
+	InputPairing bool
 }
 
 // AppKit requires its event loop on the process main thread.
@@ -78,6 +81,9 @@ func runApp(ctx context.Context, args []string) error {
 	}
 	if len(args) == 0 {
 		return desktop.Run(ctx, nil, true, start)
+	}
+	if len(args) == 1 && args[0] == desktop.MinimizedArg && runtime.GOOS != "darwin" {
+		return desktop.Run(ctx, args, true, start)
 	}
 	switch args[0] {
 	case "viewer":
@@ -163,6 +169,7 @@ func startHost(opts hostOptions) (*runningHost, error) {
 		return nil, err
 	}
 	cfg := settings{InputSharing: runtime.GOOS == "darwin" && !opts.plain && !opts.demo, Platform: runtime.GOOS, Demo: opts.demo, LiveResize: runtime.GOOS == "darwin", HEVC: hasHEVCEncoder()}
+	cfg.InputPairing = cfg.InputSharing
 	source := capture
 	if opts.demo {
 		source = pattern
@@ -172,7 +179,7 @@ func startHost(opts hostOptions) (*runningHost, error) {
 	scheme := "http"
 	if !opts.plain {
 		scheme = "https"
-		pair, err := certificate(opts.cert, opts.key, ips)
+		pair, err := certificate(opts.cert, opts.key, ips, cfg.InputPairing)
 		if err != nil {
 			local.Close()
 			public.Close()
@@ -193,6 +200,18 @@ func startHost(opts hostOptions) (*runningHost, error) {
 		local.Close()
 		public.Close()
 		return nil, fmt.Errorf("cannot initialize the host pairing code: %w", err)
+	}
+	if cfg.InputPairing {
+		peer, err := input.LoadHostPair()
+		if err != nil {
+			local.Close()
+			public.Close()
+			return nil, fmt.Errorf("cannot read the saved input viewer: %w", err)
+		}
+		if peer != nil {
+			serverHost.next++
+			serverHost.inputPeer, serverHost.peerID = peer, serverHost.next
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &runningHost{cancel: cancel, host: serverHost, dashboardURL: "http://" + local.Addr().String() + "/", issues: make(chan error, 2)}
@@ -261,11 +280,42 @@ func addresses(bind net.IP) []net.IP {
 	return append(append(private, others...), net.IPv4(127, 0, 0, 1))
 }
 
-func certificate(cert, key string, ips []net.IP) (tls.Certificate, error) {
+// The generated leaf certificate still rotates each launch. Only a real
+// HTTPS Mac host keeps a signing key for previously paired Linux viewers.
+func hostKey(persistent bool) (*ecdsa.PrivateKey, error) {
+	if !persistent {
+		return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	}
+	path, err := privatefile.Path("Remote Screen", "host-key.der")
+	if err != nil {
+		return nil, err
+	}
+	data, err := privatefile.Read(path)
+	if errors.Is(err, os.ErrNotExist) {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := x509.MarshalECPrivateKey(key)
+		if err != nil {
+			return nil, err
+		}
+		if err := privatefile.Create(path, raw); !errors.Is(err, os.ErrExist) {
+			return key, err
+		}
+		data, err = privatefile.Read(path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return x509.ParseECPrivateKey(data)
+}
+
+func certificate(cert, key string, ips []net.IP, persistent bool) (tls.Certificate, error) {
 	if cert != "" {
 		return tls.LoadX509KeyPair(cert, key)
 	}
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	k, err := hostKey(persistent)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
@@ -297,7 +347,7 @@ func (h *host) viewer() http.Handler {
 		m.HandleFunc("GET /input", h.shareInput)
 	}
 	m.HandleFunc("GET /mode", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(settings{Demo: h.cfg.Demo, Platform: h.cfg.Platform, LiveResize: h.cfg.LiveResize, HEVC: h.cfg.HEVC, InputSharing: h.cfg.InputSharing})
+		json.NewEncoder(w).Encode(settings{Demo: h.cfg.Demo, Platform: h.cfg.Platform, LiveResize: h.cfg.LiveResize, HEVC: h.cfg.HEVC, InputSharing: h.cfg.InputSharing, InputPairing: h.cfg.InputPairing})
 	})
 	return h.site(m)
 }

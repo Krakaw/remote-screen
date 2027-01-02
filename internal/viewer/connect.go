@@ -58,8 +58,8 @@ func ValidCode(s string) bool {
 }
 
 type Endpoint struct {
-	Host, Fingerprint string
-	Trusted           bool
+	Host, Fingerprint, HostKey string
+	Trusted                    bool
 }
 
 // Probe completes only a TLS handshake. No application data (especially
@@ -87,7 +87,8 @@ func Probe(ctx context.Context, host string) (Endpoint, error) {
 	}
 	_, err = certs[0].Verify(x509.VerifyOptions{DNSName: name, Intermediates: chain})
 	sum := sha256.Sum256(certs[0].Raw)
-	return Endpoint{host, strings.ToUpper(hex.EncodeToString(sum[:])), err == nil}, nil
+	key := sha256.Sum256(certs[0].RawSubjectPublicKeyInfo)
+	return Endpoint{Host: host, Fingerprint: strings.ToUpper(hex.EncodeToString(sum[:])), HostKey: hex.EncodeToString(key[:]), Trusted: err == nil}, nil
 }
 
 func (e Endpoint) tlsConfig(approved string) (*tls.Config, error) {
@@ -118,6 +119,7 @@ type HostInfo struct {
 	LiveResize   bool
 	HEVC         bool
 	InputSharing bool
+	InputPairing bool
 }
 
 func (e Endpoint) info(ctx context.Context, cfg *tls.Config) (HostInfo, error) {

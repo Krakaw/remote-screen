@@ -113,6 +113,9 @@ func hostInputState(handle C.uintptr_t) C.int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.sharing == nil {
+		if h.inputPeer != nil {
+			return 5
+		}
 		return 0
 	}
 	if h.sharing.Pending {

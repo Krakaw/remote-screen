@@ -11,8 +11,6 @@ import (
 func TestLinuxRevocation(t *testing.T) {
 	for _, sig := range []*dbus.Signal{
 		{Name: sessionAPI + ".Closed", Path: "/ours"},
-		{Name: "org.gnome.ScreenSaver.ActiveChanged", Body: []any{true}},
-		{Name: "org.freedesktop.ScreenSaver.ActiveChanged", Body: []any{true}},
 		{Name: "org.freedesktop.DBus.NameOwnerChanged", Body: []any{portal, ":1.42", ""}},
 		nil,
 	} {
@@ -25,6 +23,32 @@ func TestLinuxRevocation(t *testing.T) {
 		d.signals <- sig
 		if !errors.Is(d.Check(), errRevoked) {
 			t.Fatal("missed revocation", sig)
+		}
+	}
+}
+
+func TestLinuxLock(t *testing.T) {
+	for _, props := range []options{
+		{"Active": dbus.MakeVariant(false)},
+		{"LockedHint": dbus.MakeVariant(true)},
+	} {
+		if !errors.Is(checkLogin(props), ErrLocked) {
+			t.Fatal("accepted an already locked or inactive desktop")
+		}
+		d := linuxDevice{Device: &recorder{}, loginSignals: make(chan *dbus.Signal, 1)}
+		d.loginSignals <- &dbus.Signal{Name: sessionProps + ".PropertiesChanged", Body: []any{loginAPI + ".Session", props, []string{}}}
+		if err := d.Send(Event{Type: Enter}); !errors.Is(err, ErrLocked) {
+			t.Fatal("missed session change while sharing", err)
+		}
+	}
+	if err := checkLogin(options{"Active": dbus.MakeVariant(true), "LockedHint": dbus.MakeVariant(false)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"org.gnome.ScreenSaver", "org.freedesktop.ScreenSaver", "org.xfce.ScreenSaver"} {
+		d := linuxDevice{Device: &recorder{}, signals: make(chan *dbus.Signal, 1)}
+		d.signals <- &dbus.Signal{Name: name + ".ActiveChanged", Body: []any{true}}
+		if !errors.Is(d.Check(), ErrLocked) {
+			t.Fatal("missed lock", name)
 		}
 	}
 }

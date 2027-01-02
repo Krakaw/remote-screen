@@ -9,8 +9,8 @@ import (
 	"remote-screen/internal/viewer"
 )
 
-// Host is one in-process server owned by the desktop window. No listener
-// is opened until the user explicitly selects the host role.
+// Host is one in-process server owned by the desktop window. A paired Mac
+// restores this role when the app starts without an explicit subcommand.
 type Host interface {
 	Info() HostInfo
 	OpenDashboard() error

@@ -8,7 +8,8 @@ struct RSTap {
     uintptr_t router;
     CFMachPortRef port;
     CFRunLoopSourceRef source;
-    bool active, hidden, failed, shortcut;
+    bool active, detached, failed, cursorError, shortcut;
+    CGPoint park, home;
     int keysDown, buttonsDown;
     CGEventFlags localModifiers;
     bool remoteKeys[128];
@@ -16,8 +17,15 @@ struct RSTap {
 
 int rsInputPermission(void) {
     @autoreleasepool {
-        NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
-        return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+        if (AXIsProcessTrusted()) return 1;
+        // A paired viewer retries after a lock or network drop. Ask macOS
+        // for approval at most once per launch, then just check the grant.
+        static dispatch_once_t prompt;
+        dispatch_once(&prompt, ^{
+            NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+            AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+        });
+        return AXIsProcessTrusted();
     }
 }
 
@@ -32,8 +40,27 @@ int rsSessionAvailable(void) {
 }
 
 static void restore(RSTap *tap) {
-    if (tap->hidden) CGDisplayShowCursor(kCGDirectMainDisplay);
-    tap->hidden = tap->active = false;
+    // Restore independently so a failed warp never leaves the mouse
+    // disconnected. Retain failed operations for another try at tap close.
+    if (tap->active && CGWarpMouseCursorPosition(tap->home) != kCGErrorSuccess)
+        tap->failed = tap->cursorError = true;
+    if (tap->detached && CGAssociateMouseAndMouseCursorPosition(true) == kCGErrorSuccess)
+        tap->detached = false;
+    if (tap->active && CGDisplayShowCursor(kCGDirectMainDisplay) == kCGErrorSuccess)
+        tap->active = false;
+    if (tap->detached || tap->active) tap->failed = tap->cursorError = true;
+}
+
+// Suppressing an event at a session tap does not stop WindowServer moving
+// the hardware cursor. Detach it while Linux owns input, keeping the deltas.
+// Association can be ignored or reset for a background app. If the position
+// drifts, park it again without posting a second event to the tap.
+static void parkCursor(RSTap *tap, CGPoint at) {
+    if (!CGPointEqualToPoint(at, tap->park) &&
+        CGWarpMouseCursorPosition(tap->park) != kCGErrorSuccess) {
+        tap->failed = tap->cursorError = true;
+        restore(tap);
+    }
 }
 
 static int scroll(CGEventRef event, CGEventField points, CGEventField lines) {
@@ -146,11 +173,21 @@ static CGEventRef route(CGEventTapProxy proxy, CGEventType type, CGEventRef even
     switch (routeMacInput(tap->router, &m)) {
         case RSPass: return event;
         case RSEnter:
+            if (CGDisplayHideCursor(kCGDirectMainDisplay) != kCGErrorSuccess) {
+                tap->failed = tap->cursorError = true;
+                break;
+            }
             tap->active = true;
-            tap->hidden = CGDisplayHideCursor(kCGDirectMainDisplay) == kCGErrorSuccess;
+            tap->home = at;
+            tap->park = CGPointMake(m.x, m.y);
+            tap->detached = CGAssociateMouseAndMouseCursorPosition(false) == kCGErrorSuccess;
+            parkCursor(tap, at);
+            break;
+        case RSConsume:
+            if (m.kind == RSMove) parkCursor(tap, at);
             break;
         case RSLeave:
-            CGWarpMouseCursorPosition(CGPointMake(m.x, m.y));
+            tap->home = CGPointMake(m.x, m.y);
             restore(tap);
             break;
         case RSFail:
@@ -189,7 +226,8 @@ RSTap *rsOpenTap(uintptr_t router) {
 int rsRunTap(RSTap *tap) {
     @autoreleasepool {
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, .015, false);
-        return !tap->failed && CGEventTapIsEnabled(tap->port);
+        if (tap->cursorError) return RSCursorError;
+        return !tap->failed && CGEventTapIsEnabled(tap->port) ? RSTapRunning : RSTapStopped;
     }
 }
 

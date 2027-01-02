@@ -20,6 +20,7 @@ import (
 
 type options struct {
 	detectSize, detectScale, swapCommand        bool
+	startMinimized                              bool
 	host, mode, pin, code, side                 string
 	index                                       int
 	retina, software, fullscreen, stats, native bool
@@ -33,6 +34,9 @@ func Run(ctx context.Context, args []string, chooseRole bool, start StartHost) e
 	var o options
 	var size string
 	var headless, stdin bool
+	if chooseRole && systemLogin != nil {
+		flags.BoolVar(&o.startMinimized, MinimizedArg[1:], false, "start the desktop app minimized")
+	}
 	flags.StringVar(&o.host, "host", "", "host address (paste complete pairing links only into the window)")
 	if runtime.GOOS == "linux" {
 		flags.StringVar(&o.side, "input", "", "preselect Mac input sharing (right, left, above, below or shortcut)")

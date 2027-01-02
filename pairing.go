@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"remote-screen/internal/privatefile"
 	"remote-screen/internal/viewer"
 )
 
@@ -60,27 +61,7 @@ func (h *host) loadPairingCode(opts hostOptions) error {
 // Write privately and replace only after a complete write. A failed rotation
 // must leave both the live host and the next launch on the previous code.
 func saveCode(path, code string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".pairing-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.WriteString(code)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), path)
+	return privatefile.Write(path, []byte(code))
 }
 
 // Called with h.mu held. In-memory hosts used by tests have no codePath.
@@ -95,7 +76,7 @@ func (h *host) rotate() error {
 		}
 	}
 	h.code = code
-	if h.sharing != nil {
+	if h.sharing != nil && !h.sharing.Paired {
 		h.sharing.stop()
 	}
 	h.failures = 0

@@ -29,7 +29,7 @@ func (n *nearby) stopBrowsing() {
 }
 
 func (a *app) updateNearby(now time.Time) {
-	if a.phase != setup {
+	if a.phase != setup || a.side != "" && a.savedInput != nil {
 		if a.found != nil {
 			a.stopBrowsing()
 		}

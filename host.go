@@ -52,6 +52,9 @@ type host struct {
 	next         int
 	sessions     map[int]*session
 	sharing      *inputSession
+	inputPeer    *input.HostPair
+	inputBlocked bool
+	peerID       int
 	inputError   string
 	captureInput input.Source
 }
@@ -71,8 +74,12 @@ func (h *host) status() status {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	data := status{settings: h.cfg, Code: h.code, Displays: []display{}, Input: input.Status{Error: h.inputError}}
+	if p := h.inputPeer; p != nil {
+		data.Input = input.Status{ID: h.peerID, IP: p.IP, Side: p.Side, Paired: true, Offline: true, Error: h.inputError}
+	}
 	if h.sharing != nil {
 		data.Input = h.sharing.Status
+		data.Input.Error = h.inputError
 		if !data.Input.Pending {
 			data.Input.Check = ""
 		}

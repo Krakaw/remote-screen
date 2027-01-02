@@ -3,12 +3,13 @@
 
 @interface RSSettings : NSWindowController <NSWindowDelegate>
 @property(strong) NSButton *launch;
+@property(strong) NSButton *quiet;
 @property(strong) NSTextField *detail;
 @end
 
 @implementation RSSettings
 - (instancetype)init {
-    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 424, 185)
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 424, 222)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
         backing:NSBackingStoreBuffered defer:NO];
     self = [super initWithWindow:panel];
@@ -18,10 +19,15 @@
     panel.releasedWhenClosed = NO;
     [panel center];
 
-    self.launch = [NSButton checkboxWithTitle:@"Launch Remote Screen at login"
+    self.launch = [NSButton checkboxWithTitle:@"Start Remote Screen at login"
         target:self action:@selector(changeLogin:)];
-    self.launch.frame = NSMakeRect(22, 136, 380, 24);
+    self.launch.frame = NSMakeRect(22, 175, 380, 24);
     [panel.contentView addSubview:self.launch];
+
+    self.quiet = [NSButton checkboxWithTitle:@"Keep a paired host in the menu bar at login"
+        target:self action:@selector(changeQuiet:)];
+    self.quiet.frame = NSMakeRect(40, 141, 370, 24);
+    [panel.contentView addSubview:self.quiet];
 
     self.detail = [NSTextField wrappingLabelWithString:@""];
     self.detail.textColor = NSColor.secondaryLabelColor;
@@ -50,13 +56,21 @@
         BOOL installed = [path hasPrefix:@"/Applications/"] ||
             [path hasPrefix:[NSHomeDirectory() stringByAppendingString:@"/Applications/"]];
         self.launch.enabled = installed && status != SMAppServiceStatusRequiresApproval;
+        self.quiet.enabled = installed && status == SMAppServiceStatusEnabled;
+        self.quiet.state = [NSUserDefaults.standardUserDefaults boolForKey:@"StartPairedInMenuBar"] ?
+            NSControlStateValueOn : NSControlStateValueOff;
         if (!installed)
             self.detail.stringValue = @"Drag Remote Screen to Applications and open it from there to enable launch at login.";
         else if (status == SMAppServiceStatusRequiresApproval)
             self.detail.stringValue = @"Allow Remote Screen in System Settings → Login Items to finish enabling launch at login.";
         else
-            self.detail.stringValue = @"Open the role picker when you sign in to this Mac. Hosting starts only when you choose Host.";
+            self.detail.stringValue = @"A paired Mac resumes hosting automatically. Use the menu bar icon to open Remote Screen. Without a pairing, the app asks you to choose a role.";
     }
+}
+
+- (void)changeQuiet:(NSButton *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.state == NSControlStateValueOn
+                                         forKey:@"StartPairedInMenuBar"];
 }
 
 - (void)changeLogin:(NSButton *)sender {

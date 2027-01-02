@@ -80,6 +80,7 @@ void stopApp(void) {
     // Keyboard commands in the dashboard of a menu bar-only app.
     NSMenu *main = [NSMenu new];
     NSMenu *commands = [NSMenu new];
+    [commands addItemWithTitle:@"Settings…" action:@selector(settings:) keyEquivalent:@","].target = self;
     [commands addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
     [commands addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
     [commands addItemWithTitle:@"Quit Remote Screen" action:@selector(terminate:) keyEquivalent:@"q"];
@@ -91,9 +92,10 @@ void stopApp(void) {
     int state = hostInputState(self.host);
     if (state == self.inputState) return;
     self.inputState = state;
-    NSArray *titles = @[@"", @" Review", @" …", @" Mac", @" Linux"];
+    NSArray *titles = @[@"", @" Review", @" …", @" Mac", @" Linux", @" Paired"];
     self.item.button.title = titles[state];
     self.item.button.toolTip = state == 1 ? @"Review the input request in the dashboard" :
+        state == 5 ? @"Waiting for the paired Linux viewer" :
         state > 2 ? @"Ctrl + Option + Space to switch computers" : @"Remote Screen";
 }
 
@@ -103,6 +105,9 @@ void stopApp(void) {
 }
 
 - (void)openDesktop:(id)sender {
+    if (NSApp.activationPolicy == NSApplicationActivationPolicyAccessory) {
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    }
     [NSApp activateIgnoringOtherApps:YES];
     [self.desktop makeKeyAndOrderFront:nil];
 }
@@ -203,7 +208,15 @@ void attachHostMenu(uintptr_t handle, const char *dashboard) {
         hostMenu = [RemoteScreenApp new];
         hostMenu.host = handle;
         hostMenu.dashboard = [NSURL URLWithString:[NSString stringWithUTF8String:dashboard]];
-        hostMenu.desktop = NSApp.mainWindow;
+    // A paired launch can start hosting before the first window appears.
+    // Settings and dashboard windows must never become the desktop window.
+    for (NSWindow *candidate in NSApp.windows) {
+        if ([candidate.identifier isEqualToString:@"RemoteScreenDesktop"]) {
+            hostMenu.desktop = candidate;
+            break;
+        }
+    }
+    if (!hostMenu.desktop) hostMenu.desktop = NSApp.mainWindow;
         hostMenu.desktopDelegate = hostMenu.desktop.delegate;
         hostMenu.desktop.delegate = hostMenu;
         [hostMenu installMenu];
